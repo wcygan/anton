@@ -39,7 +39,7 @@ spec:
           containers:
             - name: reconcile
               # Existing Anton convention; this image includes curl and jq.
-              image: alpine/k8s:1.37.1@sha256:712dc5385d1c1a3f83b747fa9e40f64d433a97f72ff42f9755ff7dd1f62846e4
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
               imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh
