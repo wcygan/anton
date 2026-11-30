@@ -81,6 +81,10 @@ spec:
             - /var/log/pods/airflow_*/*/*.log
             - /var/log/pods/lakehouse_*/*/*.log
             - /var/log/pods/storage_seaweedfs-volume-*/*/*.log
+          # Each poll rewrites and fsyncs every tracked file's checkpoint, so
+          # the 200ms default wore the system disks that hold etcd. 2s keeps
+          # fsync and the replay guarantee; a crash can resend one poll of lines.
+          poll_interval: 2s
           start_at: beginning
           storage: file_storage
           retry_on_failure:
@@ -101,6 +105,7 @@ spec:
           include:
             - /var/log/pods/airflow_*/*/*.log
             - /var/log/pods/lakehouse_*/*/*.log
+          poll_interval: 2s
           start_at: beginning
           storage: file_storage
           retry_on_failure:
@@ -120,6 +125,7 @@ spec:
         file_log/seaweedfs_volumes:
           include:
             - /var/log/pods/storage_seaweedfs-volume-*/*/*.log
+          poll_interval: 2s
           start_at: beginning
           storage: file_storage
           retry_on_failure:
