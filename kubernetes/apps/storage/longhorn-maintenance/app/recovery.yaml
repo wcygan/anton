@@ -179,7 +179,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: coordinator
-              image: docker.io/library/python:3.14-alpine@sha256:f6a589d43c42b9e7f7dc67a12d37132491f362859a5d750607710cc56da3bc72
+              image: docker.io/library/python:3.14-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
               command: [python3, -u, /code/run.py, coordinate]
               securityContext:
                 allowPrivilegeEscalation: false
