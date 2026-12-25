@@ -82,7 +82,7 @@ Tailscale Service annotation path (Recipe B, non-HTTP / raw TCP only):
 
 Read the live manifest rather than a frozen copy:
 
-- **Public, app-template inline `route:` values** (Workflow B) → `kubernetes/apps/default/echo/app/helmrelease.yaml`
+- **Public, app-template inline `route:` values** (Workflow B) → the template in `references/authoring-httproute.md`; no current app in this repo uses it
 - **Internal, standalone HTTPRoute** (Workflow A) → `kubernetes/apps/observability/kube-prometheus-stack/app/httproute.yaml`
 - **DNSEndpoint shape** (CNAME to tunnel on a secondary domain) → `kubernetes/apps/network/cloudflare-tunnel/app/dnsendpoint.yaml`
 
