@@ -10,7 +10,7 @@ historical; its live teardown remains an operator-approved step.
 node /var/log/pods (read-only)
   -> OTel Collector DaemonSet (filelog + Kubernetes metadata)
   -> Loki OTLP/HTTP :3100/otlp
-  -> SeaweedFS S3 bucket `loki`
+  -> local volume `loki-data` (one node, no replica)
   -> kube-prometheus-stack Grafana Explore
 ```
 
@@ -222,7 +222,7 @@ When an alert fires:
    retry/rejection reason and current readiness. Use bounded pod logs and
    read-only metrics queries; keep credentials out of evidence.
 2. For WAL failures, retain the WAL/PVC identity and startup logs, inspect free
-   space and Longhorn health, then compare surviving source records with Loki.
+   space on the node's data drive, then compare surviving source records with Loki.
    Avoid deleting/truncating WAL files or restarting as a diagnostic shortcut.
 3. For queue/export failures, restore the failed backend or storage dependency.
    Check HTTP status and permanent rejections. Preserve `/var/lib/otelcol` and
@@ -275,16 +275,13 @@ per-stream retention. The collector's fallback behavior and Loki's selectors
 are checked together, so a policy change fails validation until every adapter
 agrees.
 Loki compactor retention and delete requests are enabled. The Loki StatefulSet
-has one 20 GiB Longhorn PVC. Chunks and ruler data use the existing SeaweedFS
-S3 service and bucket `loki`; the storage-owned `seaweedfs-buckets-ensure`
-CronJob verifies the bucket. This gives a
-bounded local working set and bounded logical retention, but the current
-SeaweedFS source pattern reuses its existing admin identity and does not set a
-bucket quota. Treat SeaweedFS free space as a capacity limit.
+keeps chunks, index, and WAL on one local volume, claim `loki-data` (ADR 0046).
+Retention bounds the data. The provisioner does not enforce the claim's 20 GiB
+size, so treat free space on the node's data drive as the capacity limit.
 
 Watch the Loki ServiceMonitor and collector PodMonitor in Prometheus, Loki
 pod restarts/readiness, collector queue drops/export errors, compactor errors,
-PVC usage, and SeaweedFS volume/object-store free space. If capacity grows
+and free space on the data drive of Loki's node. If capacity grows
 unexpectedly, reduce low-severity retention or pause rollout before increasing
 storage.
 
@@ -365,9 +362,8 @@ and stop the process immediately after collecting bounded evidence.
    checkpoint host path. Confirm the receiver path sets do not overlap. Check
    queue and export metrics for sustained drops.
 2. Loki: check the single StatefulSet pod, readiness, ServiceMonitor errors,
-   compactor messages, PVC usage, and the storage-owned
-   `seaweedfs-buckets-ensure` CronJob. Confirm the in-cluster SeaweedFS S3
-   endpoint and ESO-generated credential Secret; never print the Secret value.
+   compactor messages, and free space on the node's data drive. Confirm that
+   the `loki-data` claim is bound to the node where the pod runs.
 3. Grafana: verify the provisioned datasource is named `Loki`, points to
    `http://loki.observability.svc.cluster.local:3100`, and is not being
    overridden by manual state. Test the same query in Explore and inspect
@@ -382,8 +378,8 @@ and stop the process immediately after collecting bounded evidence.
 The source of truth is prepared for this order, but each live step requires
 explicit operator approval:
 
-1. Review the rendered Flux/Kubernetes changes and capacity for the Loki PVC
-   and existing SeaweedFS volumes.
+1. Review the rendered Flux/Kubernetes changes and free space on the data drive
+   of the node that holds `loki-data`.
 2. Reconcile/apply the storage `seaweedfs-config` app and wait for the
    `seaweedfs-buckets-ensure` CronJob to report the `loki` bucket present.
 3. Reconcile/apply the Loki app and wait for its pod and ServiceMonitor to

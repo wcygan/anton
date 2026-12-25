@@ -41,8 +41,9 @@ values:
       retentionSize: "45GB"      # leave ~5Gi headroom under the PVC
       storageSpec:
         volumeClaimTemplate:
+          metadata: { name: data }
           spec:
-            storageClassName: longhorn
+            storageClassName: local-path   # one node, no replica (ADR 0046)
             resources: { requests: { storage: 50Gi } }
       serviceMonitorSelector:    {}   # nil = match-all
       serviceMonitorNamespaceSelector: {}
@@ -62,10 +63,7 @@ values:
     alertmanagerSpec:
       replicas: 1
       storage:
-        volumeClaimTemplate:
-          spec:
-            storageClassName: longhorn
-            resources: { requests: { storage: 2Gi } }
+        emptyDir: {}                 # can move to another node (ADR 0046)
     config:
       route: { receiver: "null" }  # zero routes by design (ADR 0007)
       receivers: [ { name: "null" } ]
@@ -76,8 +74,7 @@ values:
     persistence:
       enabled: true
       type: pvc
-      storageClassName: longhorn
-      size: 5Gi
+      existingClaim: grafana-data
     admin:
       existingSecret: grafana-admin     # populated by ExternalSecret
       userKey: admin-user
@@ -100,7 +97,7 @@ values:
 | Edit | When | Notes |
 | --- | --- | --- |
 | `prometheus.prometheusSpec.retention` | Disk pressure or need for longer trend data | Check TSDB compaction headroom first. Doubling retention ≈ doubles PVC need for most workloads. |
-| `prometheus.prometheusSpec.storageSpec.*.resources.requests.storage` | Approaching 80% PVC fullness | Longhorn supports online resize. Change Prometheus PVC → wait for StatefulSet rollout → Longhorn expands. |
+| `prometheus.prometheusSpec.storageSpec.*.resources.requests.storage` | Approaching 80% PVC fullness | The local volume does not enforce this size. Check free space on the node's data drive and set `retentionSize` instead. |
 | `prometheus.prometheusSpec.resources.requests.memory` | OOM kill seen on Prometheus pod | Set both `requests` and `limits`. At our series count (~200k) `1Gi` is fine. Only raise if actual OOM. |
 | `prometheus.prometheusSpec.remoteWrite[]` | ADR 0007 Trigger 3 (long-term storage) | Add a target (Mimir, Grafana Cloud, etc.). This is a cross-ADR decision, not a values-tweak. |
 | `alertmanager.config` | ADR 0007 Trigger 4 (paging need) | Put route + receivers here. Keep it minimal — one severity dimension. |

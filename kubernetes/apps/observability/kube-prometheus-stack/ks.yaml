@@ -19,11 +19,14 @@ spec:
   # unhealthy even when the target Secret already exists and Grafana is running.
   # `dependsOn` adds: `envoy-gateway` for the HTTPRoute under `app/`, and
   # `external-secrets` for the ExternalSecret under `app/`. See plan 0016.
+  # `local-path-provisioner` serves the Prometheus and Grafana volumes.
   dependsOn:
     - name: envoy-gateway
       namespace: network
     - name: external-secrets
       namespace: external-secrets
+    - name: local-path-provisioner
+      namespace: storage
   healthChecks:
     - apiVersion: v1
       kind: Secret

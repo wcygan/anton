@@ -63,8 +63,10 @@ spec:
 
         storageSpec:
           volumeClaimTemplate:
+            metadata:
+              name: data
             spec:
-              storageClassName: longhorn
+              storageClassName: local-path
               accessModes: ["ReadWriteOnce"]
               resources:
                 requests:
@@ -99,14 +101,10 @@ spec:
         alertmanagerConfigSelector:
           matchLabels:
             release: kube-prometheus-stack
+        # Temporary storage lets Alertmanager move to another node when one
+        # fails. The cost is that a move forgets active silences.
         storage:
-          volumeClaimTemplate:
-            spec:
-              storageClassName: longhorn
-              accessModes: ["ReadWriteOnce"]
-              resources:
-                requests:
-                  storage: 2Gi
+          emptyDir: {}
 
     # ---- Grafana ----
     grafana:
@@ -114,12 +112,9 @@ spec:
         # renovate: datasource=docker depName=grafana/grafana
         tag: "12.4.13"
       replicas: 1
-      # Single replica on a RWO Longhorn PVC: use Recreate so the old pod
-      # releases the volume before the new one starts. The chart default
-      # (RollingUpdate, maxSurge 25% -> 1) creates the new pod first and
-      # deadlocks on a Multi-Attach error for the RWO volume on every image
-      # change. Recreate trades a few seconds of Grafana downtime per upgrade
-      # for a rollout that actually completes.
+      # Single replica with a SQLite database: use Recreate so the old pod
+      # stops before the new one opens the same file. The chart default starts
+      # the new pod first. Recreate costs a few seconds of downtime per upgrade.
       deploymentStrategy:
         type: Recreate
         # The Grafana subchart ships a default rollingUpdate block; Kubernetes
@@ -138,12 +133,7 @@ spec:
       persistence:
         enabled: true
         type: pvc
-        # Keep this Longhorn volume when Grafana moves to a local disk.
-        annotations:
-          helm.sh/resource-policy: keep
-        storageClassName: longhorn
-        accessModes: ["ReadWriteOnce"]
-        size: 5Gi
+        existingClaim: grafana-data
       sidecar:
         dashboards:
           enabled: true

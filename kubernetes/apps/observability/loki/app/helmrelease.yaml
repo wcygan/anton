@@ -1,6 +1,6 @@
 ---
-# Loki is deliberately monolithic: one StatefulSet, one bounded PVC, and the
-# existing SeaweedFS S3 service. Grafana remains the only user-facing UI.
+# Loki is deliberately monolithic: one StatefulSet that keeps everything on one
+# local volume (ADR 0046). Grafana remains the only user-facing UI.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -32,13 +32,6 @@ spec:
     serviceAccount:
       automountServiceAccountToken: false
 
-    defaults:
-      extraArgs:
-        - -config.expand-env=true
-      extraEnvFrom:
-        - secretRef:
-            name: loki-s3-credentials
-
     loki:
       image:
         registry: docker.io
@@ -62,23 +55,13 @@ spec:
         configs:
           - from: "2024-01-01"
             store: tsdb
-            object_store: s3
+            object_store: filesystem
             schema: v13
             index:
               prefix: loki_index_
               period: 24h
       storage:
-        type: s3
-        bucketNames:
-          chunks: loki
-          ruler: loki
-        s3:
-          endpoint: http://seaweedfs-s3.storage.svc.cluster.local:8333
-          region: us-east-1
-          accessKeyId: "$${AWS_ACCESS_KEY_ID}"
-          secretAccessKey: "$${AWS_SECRET_ACCESS_KEY}"
-          s3ForcePathStyle: true
-          insecure: true
+        type: filesystem
       limits_config:
         allow_structured_metadata: true
         volume_enabled: true
@@ -109,7 +92,7 @@ spec:
         compaction_interval: 10m
         apply_retention_interval: 10m
         retention_delete_delay: 2h
-        delete_request_store: s3
+        delete_request_store: filesystem
       structuredConfig:
         ruler:
           storage:
@@ -147,9 +130,9 @@ spec:
       enabled: true
       kind: StatefulSet
       replicas: 1
-      # On node shutdown Loki stops after ordinary workloads and before
-      # SeaweedFS, so its shutdown flush still reaches S3. The kubelet gives
-      # this tier 120 seconds, matching the grace period below.
+      # On node shutdown Loki stops after ordinary workloads, so it can flush
+      # what they logged. The kubelet gives this tier 120 seconds, matching the
+      # grace period below.
       priorityClassName: storage-consumer
       terminationGracePeriodSeconds: 120
       extraVolumes:
@@ -168,10 +151,10 @@ spec:
       podDisruptionBudget:
         enabled: false
       persistence:
-        enabled: true
-        storageClass: longhorn
-        accessModes: [ReadWriteOnce]
-        size: 20Gi
+        enabled: false
+        dataVolumeParameters:
+          persistentVolumeClaim:
+            claimName: loki-data
       resources:
         requests:
           cpu: 100m

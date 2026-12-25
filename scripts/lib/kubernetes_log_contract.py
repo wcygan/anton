@@ -369,7 +369,7 @@ def validate_runbook(path: Path) -> list[ContractViolation]:
     violations = validate_pointer(path)
     required = (
         "mise exec -- task contracts:validate",
-        "seaweedfs-buckets-ensure",
+        "loki-data",
     )
     violations.extend(
         ContractViolation("documentation", path, f"missing operational invariant {fragment!r}")
@@ -380,14 +380,14 @@ def validate_runbook(path: Path) -> list[ContractViolation]:
         violations.append(ContractViolation("documentation", path, "references removed lakehouse bucket Job"))
 
     rollout = text.partition("## Change and recovery order")[2]
-    storage_position = rollout.find("seaweedfs-config")
+    storage_position = rollout.find("local-path-provisioner")
     loki_position = rollout.find("Loki app")
     if storage_position < 0 or loki_position < 0 or storage_position >= loki_position:
         violations.append(
             ContractViolation(
                 "documentation",
                 path,
-                "rollout must provision the storage-owned Loki bucket before reconciling Loki",
+                "rollout must provision local volumes before reconciling Loki",
             )
         )
     return violations

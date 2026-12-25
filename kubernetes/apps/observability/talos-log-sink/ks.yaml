@@ -15,6 +15,9 @@ spec:
     name: flux-system
     namespace: flux-system
   targetNamespace: observability
+  dependsOn:
+    - name: local-path-provisioner
+      namespace: storage
   wait: false
   postBuild:
     substituteFrom:

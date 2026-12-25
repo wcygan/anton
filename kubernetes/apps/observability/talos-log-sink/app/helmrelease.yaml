@@ -73,12 +73,10 @@ spec:
 
     # PVC at /vector-data-dir — the chart's built-in persistence mount point;
     # the file sink writes its rotating log file there.
-    # Keep the existing claim size; rotation and trim reclaim actual blocks.
+    # The claim is a local volume (pvc.yaml), so the sink stays on one node.
     persistence:
       enabled: true
-      size: 30Gi
-      storageClassName: longhorn
-      accessModes: [ReadWriteOnce]
+      existingClaim: talos-log-sink-data
 
     # Single Service with mixed TCP + UDP listeners. Pinned LB IP so the
     # Talos machineconfig reference stays stable across Service recreates.
