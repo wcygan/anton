@@ -1,0 +1,14 @@
+---
+# A volume lives in a directory on one node's WD drive. There is no replica:
+# the pod can only run on that node, and losing the drive loses the data.
+# Retain keeps the directory when a claim is deleted; remove it by hand.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-path
+  annotations:
+    # `local` volumes honor fsGroup and report usage; `hostPath` ones do neither.
+    defaultVolumeType: local
+provisioner: rancher.io/local-path
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain

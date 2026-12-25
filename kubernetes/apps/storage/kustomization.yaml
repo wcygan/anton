@@ -8,6 +8,7 @@ components:
 
 resources:
   - ./namespace.yaml
+  - ./local-path-provisioner/ks.yaml
   - ./longhorn/ks.yaml
   - ./longhorn-config/ks.yaml
   - ./seaweedfs/ks.yaml
