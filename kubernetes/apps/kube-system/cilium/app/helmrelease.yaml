@@ -78,23 +78,7 @@ spec:
             cpu: 10m
             memory: 32Mi
       ui:
-        enabled: true
-        rollOutPods: true
-        # WHY: Resource limits prevent UI from consuming excessive memory
-        frontend:
-          resources:
-            limits:
-              memory: 64Mi
-            requests:
-              cpu: 10m
-              memory: 32Mi
-        backend:
-          resources:
-            limits:
-              memory: 64Mi
-            requests:
-              cpu: 10m
-              memory: 32Mi
+        enabled: false
     ipam:
       mode: kubernetes
     ipv4NativeRoutingCIDR: "10.42.0.0/16"
