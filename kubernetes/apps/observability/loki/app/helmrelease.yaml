@@ -9,7 +9,7 @@ spec:
   chart:
     spec:
       chart: loki
-      version: 20.0.2
+      version: 22.7.0
       sourceRef:
         kind: HelmRepository
         name: grafana-community
