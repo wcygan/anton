@@ -11,7 +11,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate # cache PVC is RWO; rolling update would deadlock on volume attach
+    type: Recreate # one cache at a time; two pods would split the messages
   selector:
     matchLabels:
       app.kubernetes.io/name: ntfy
@@ -66,5 +66,7 @@ spec:
           configMap:
             name: ntfy
         - name: cache
-          persistentVolumeClaim:
-            claimName: ntfy-cache
+          # 12 hours of messages, limited by cache-duration in server.yml.
+          # Temporary storage lets ntfy move to another node when one fails.
+          emptyDir:
+            sizeLimit: 1Gi

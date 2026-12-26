@@ -16,7 +16,7 @@ spec:
     - name: kube-prometheus-stack
     - name: external-secrets
       namespace: external-secrets
-    - name: seaweedfs-config
+    - name: local-path-provisioner
       namespace: storage
     - name: priority-classes
       namespace: kube-system

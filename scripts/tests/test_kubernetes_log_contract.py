@@ -147,9 +147,9 @@ class KubernetesLogContractTests(unittest.TestCase):
             path.write_text(
                 "scripts/validate-log-contract.py --show\n"
                 "mise exec -- task contracts:validate\n"
-                "seaweedfs-buckets-ensure\n"
+                "loki-data\n"
                 "## Change and recovery order\n"
-                "Reconcile the Loki app, then seaweedfs-config.\n",
+                "Reconcile the Loki app, then local-path-provisioner.\n",
                 encoding="utf-8",
             )
             self.assertTrue(validate_runbook(path))

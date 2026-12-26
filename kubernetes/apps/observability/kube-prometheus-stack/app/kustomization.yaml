@@ -5,6 +5,7 @@ resources:
   - ./helmrepository.yaml
   - ./helmrelease.yaml
   - ./externalsecret.yaml
+  - ./grafana-pvc.yaml
   - ./httproute.yaml
   - ./podmonitor-envoy-external.yaml
   - ./dashboard-cluster-health.yaml

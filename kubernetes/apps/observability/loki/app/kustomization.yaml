@@ -15,6 +15,7 @@ resources:
   - ./helmrepository.yaml
   - ./helmrelease.yaml
   - ./externalsecret.yaml
+  - ./pvc.yaml
   - ./prometheusrule.yaml
   - ./canary-prometheusrule.yaml
   - ./canary.yaml

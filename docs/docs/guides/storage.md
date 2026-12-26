@@ -41,6 +41,8 @@ Replication protects against losing a node. It does not protect against deletion
 
 ## Recurring in-cluster recovery checkpoints
 
+This job has been paused since Loki moved to a local volume in December 2026, because it needs all six volumes on Longhorn. The rest of this section describes how it works when it runs.
+
 `storage/cluster-recovery` runs on the first day of each month at 06:00 UTC without stopping production.
 It derives the three Seaweed volume, two filer and one Loki PVC from their current
 pods, records PVC/PV identities, and creates serial CSI snapshots. These are

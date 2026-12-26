@@ -59,7 +59,7 @@ The production path is:
 node /var/log/pods
   -> OTel Collector DaemonSet (observability)
   -> Loki monolithic StatefulSet :3100 (observability)
-  -> SeaweedFS S3 bucket loki (storage)
+  -> local volume loki-data (one node, no replica)
   -> existing Grafana Loki datasource
 ```
 
@@ -82,9 +82,9 @@ Important names and behavior:
   expression such as `| k8s_pod_name="loki-0"`, or use a line filter.
 - Retention and missing-severity behavior come from the executable contract;
   do not infer them from a remembered value or query window.
-- Loki has one 20 GiB Longhorn PVC. Chunks and ruler data use the existing
-  SeaweedFS S3 service and `loki` bucket. SeaweedFS's 10,000 MB volume limit
-  creates more logical volume slots; it is not a Loki retention quota.
+- Loki keeps chunks, index, and WAL on one local volume, claim `loki-data`
+  (ADR 0046). The claim's 20 GiB size is not enforced, and Loki can run only on
+  the node that holds the volume.
 - Spark Application History is not a Loki stream. For applications, jobs,
   stages, executors, or SQL history, use the runbook's History Server path.
 
@@ -191,16 +191,16 @@ If a query is empty, follow this order:
 6. All production readers start unseen files at the beginning and resume known
    offsets. `start_at: end` is reserved for the approved one-time offset seeder
    before the initial general-reader migration; see the logging runbook.
-7. If Loki reports object-store or writable-volume errors, inspect SeaweedFS
-   S3 health and free capacity without printing credentials:
+7. If Loki reports write errors, check its claim, the node that holds it, and
+   the free space on that node's data drive:
 
 ```sh
-mise exec -- kubectl logs -n storage -l app.kubernetes.io/component=s3 --since=10m
-mise exec -- kubectl get pvc storage-loki-0 -n observability
+mise exec -- kubectl get pvc loki-data -n observability
+mise exec -- kubectl get pod loki-0 -n observability -o wide
 ```
 
 Do not “fix” a missing-log result by increasing retention or storage before
-establishing whether ingestion, querying, or object storage is the failing
+establishing whether ingestion, querying, or local storage is the failing
 stage.
 
 ## Agent report format

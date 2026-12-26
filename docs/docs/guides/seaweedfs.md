@@ -4,7 +4,7 @@ title: SeaweedFS object storage
 
 # SeaweedFS object storage
 
-SeaweedFS provides Anton's internal S3-compatible object storage, shared by applications, Harbor (image blobs), and Loki (log chunks). It is not published to the internet. Since the October 2026 cutover it runs unmodified upstream releases, and planned S3 downtime is an accepted cost ([ADR 0044](../decisions/0044-use-stock-shared-s3-with-planned-downtime.md)).
+SeaweedFS provides Anton's internal S3-compatible object storage, shared by applications and Harbor (image blobs). Loki used it until December 2026; its old bucket remains until SeaweedFS is retired. It is not published to the internet. Since the October 2026 cutover it runs unmodified upstream releases, and planned S3 downtime is an accepted cost ([ADR 0044](../decisions/0044-use-stock-shared-s3-with-planned-downtime.md)).
 
 ## Committed shape
 
@@ -23,7 +23,7 @@ These are committed settings. They do not show where pods are running right now 
 
 ```mermaid
 flowchart TB
-  Client["Apps / Harbor / Loki"]:::processing -->|S3 API| S3["S3 gateways"]:::processing
+  Client["Apps / Harbor"]:::processing -->|S3 API| S3["S3 gateways"]:::processing
   S3 --> Filer["Filer index"]:::control
   S3 --> Volume["Volume servers, two copies"]:::processing
   Filer -->|PVC| Longhorn[("Longhorn")]:::storage
@@ -87,9 +87,9 @@ Plan node work as S3 downtime. Two copies remain, but uninterrupted service duri
 
 1. Run the read-only placement audit, `scripts/verify-seaweedfs-maintenance.py`, and confirm quorum, Longhorn health, and free capacity. If copies report different sizes, check them with the repair tool first.
 2. Confirm a tested, independent recovery point exists for any unique uploads.
-3. Fence writers: pause Harbor's jobs and front door, flush and stop Loki cleanly, and hold application writers.
+3. Fence writers: pause Harbor's jobs and front door, and hold application writers.
 4. Maintain one node with the matching Talos procedure, and wait for it and its storage workloads to recover before touching another.
-5. Restore the gateways and writers, then verify known objects, a Harbor pull and push, and fresh Loki ingestion.
+5. Restore the gateways and writers, then verify known objects and a Harbor pull and push.
 
 Stop if previously readable data is missing, quorum is lost, or a PVC changes identity. Every step needs its own approved targets.
 

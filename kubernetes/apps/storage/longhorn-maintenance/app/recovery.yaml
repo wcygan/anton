@@ -153,6 +153,10 @@ metadata:
   namespace: storage
 spec:
   schedule: "0 6 1 * *"
+  # Paused since Loki moved off Longhorn (ADR 0046): this job requires Loki's
+  # volume to be a Longhorn snapshot source. The last checkpoints stay in place
+  # until Longhorn itself is retired.
+  suspend: true
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 1800

@@ -6,13 +6,13 @@ title: Kubernetes logs
 
 The OpenTelemetry Collector reads container logs on every node and sends them to Loki. You query them in Grafana; Loki itself is internal only. Metrics live separately in Prometheus.
 
-Loki runs the stock 3.7.9 release as a single monolithic instance. Its WAL is enabled and flushes on shutdown, and it keeps chunks in SeaweedFS. Under [ADR 0044](../decisions/0044-use-stock-shared-s3-with-planned-downtime.md), occasional log loss during crashes or planned maintenance is accepted, so logs are best-effort diagnostics, not an audit trail.
+Loki runs the stock release as a single monolithic instance. Its WAL is enabled and flushes on shutdown, and it keeps everything on one local volume ([ADR 0046](../decisions/0046-keep-monitoring-data-on-local-disks.md)). Loki therefore runs on one node, and logging stops while that node is down. Occasional log loss during crashes or planned maintenance is accepted, so logs are best-effort diagnostics, not an audit trail.
 
 ```mermaid
 flowchart TB
   Pod["Container output"]:::processing -->|log files| Collector["OTel Collector"]:::flow
   Collector -->|OTLP| Loki["Loki"]:::processing
-  Loki -->|chunks| S3[("SeaweedFS")]:::storage
+  Loki -->|chunks| Disk[("Local volume")]:::storage
   Grafana["Grafana"]:::processing -->|LogQL| Loki
 ```
 
@@ -83,10 +83,10 @@ The `query-kubernetes-logs` skill's [pipeline reference](https://github.com/wcyg
 
 ## Change and recovery order
 
-If an approved rollout or rebuild touches logging, follow this order. A healthy collector cannot make up for a missing bucket or failed credential delivery.
+If an approved rollout or rebuild touches logging, follow this order. A healthy collector cannot make up for a missing volume.
 
-1. Reconcile the storage-owned `seaweedfs-config` intent.
-2. Confirm the `seaweedfs-buckets-ensure` CronJob has created Loki's bucket and credentials.
+1. Reconcile the storage-owned `local-path-provisioner` and wait for it to become ready.
+2. Confirm that the `loki-data` claim is bound to the intended node.
 3. Reconcile the Loki app and wait for it to become ready.
 4. Confirm the collector is delivering, using one bounded Grafana query.
 

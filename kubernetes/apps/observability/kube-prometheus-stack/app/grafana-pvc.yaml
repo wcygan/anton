@@ -1,0 +1,13 @@
+---
+# Holds Grafana's own database: users, preferences, and service-account tokens.
+# Dashboards and data sources come from Git.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-data
+spec:
+  storageClassName: local-path
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi

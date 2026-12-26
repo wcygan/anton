@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ./helmrepository.yaml
   - ./helmrelease.yaml
+  - ./pvc.yaml
   - ./rbac.yaml
   - ./cronjob.yaml
   - ./networkpolicy.yaml
