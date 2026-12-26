@@ -19,6 +19,12 @@ Use existing Longhorn references before node or disk work:
 - `docs/docs/guides/storage.md`
 - `.agents/skills/longhorn-node-ops/references/talos.md`
 
+## Local volumes
+
+`local-path-provisioner/` serves the `local-path` StorageClass from
+`/var/mnt/longhorn-1/local-path` on each node. Volumes have no replica and pin
+their pod to one node. Deleting a claim keeps the directory. See ADR 0046.
+
 ## SeaweedFS
 
 In-cluster S3 clients use `http://seaweedfs-s3.storage.svc.cluster.local:8333`. LAN/off-cluster clients use `https://s3.${SECRET_DOMAIN}` through `envoy-internal`.
