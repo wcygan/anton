@@ -77,14 +77,12 @@ resources: []
     def test_generated_configmap_baseline(self) -> None:
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in MODULE.discover_configmap_roots()],
-            [
-                "kubernetes/apps/storage/longhorn-maintenance/app",
-            ],
+            [],
         )
 
     def test_discovers_every_current_postbuild_application_root(self) -> None:
         roots = MODULE.discover_postbuild_roots()
-        self.assertEqual(len(MODULE.discover_application_roots()), 28)
+        self.assertEqual(len(MODULE.discover_application_roots()), 18)
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in roots],
             [
@@ -103,11 +101,6 @@ resources: []
                 "kubernetes/apps/network/cloudflare-tunnel/app",
                 "kubernetes/apps/network/envoy-gateway/app",
                 "kubernetes/apps/network/k8s-gateway/app",
-                "kubernetes/apps/network/multus/app",
-                "kubernetes/apps/network/storage-vxlan/app",
-                "kubernetes/apps/network/whereabouts/app",
-                "kubernetes/apps/storage/longhorn/app",
-                "kubernetes/apps/storage/longhorn-config/app",
             ],
         )
 

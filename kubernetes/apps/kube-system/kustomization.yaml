@@ -12,9 +12,6 @@ resources:
   - ./coredns/ks.yaml
   - ./idle-mitigations/ks.yaml
   - ./metrics-server/ks.yaml
-  - ./pod-gc/ks.yaml
-  - ./priority-classes/ks.yaml
   - ./reloader/ks.yaml
-  - ./snapshot-controller/ks.yaml
   - ./spegel/ks.yaml
   - ./tailnet-rbac/ks.yaml
