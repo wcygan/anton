@@ -71,8 +71,8 @@ piping the gate through `tail` hides it.
 | Phase | Run when | Must pass before | Checks |
 | --- | --- | --- | --- |
 | `pre` | the node is schedulable and untouched | cordon | node + cluster |
-| `return` | the node is back from its reboot, still cordoned | uncordon | node + `multus-status` |
-| `post` | the node is uncordoned | the next node | node + `multus-status` + cluster |
+| `return` | the node is back from its reboot, still cordoned | uncordon | node |
+| `post` | the node is uncordoned | the next node | node + cluster |
 
 Node checks:
 - `identity`: the `talconfig.yaml` address, Kubernetes InternalIP and Talos
@@ -84,41 +84,17 @@ Node checks:
 - `etcd`: exactly three voting members, each healthy, with one agreed leader
   and no errors.
 - `talos-services` and `control-plane` are healthy.
-- `cni-config`: `/etc/cni/net.d` holds only `00-multus.conf` (type
-  `multus-shim`) and `whereabouts.d`.
-- `cni-daemons`: Cilium, Multus, Whereabouts and storage VXLAN are Ready on
-  the node.
-- `instance-managers`: every Longhorn instance manager, on every node, has
-  `lhnet1` with an address in the `longhorn-storage` range, and running replicas
-  serve on that address.
-
-`multus-status` requires every Running pod-network pod on the node to have a
-`network-status` whose default address is its pod IP and that lists each
-attachment it requested. A missing or stale annotation means its sandbox
-bypassed Multus. Before cordon the drain and reboot recreate such pods, and
-`cni-config` gates the cause, so `pre` skips this check.
+- `cni-config`: `/etc/cni/net.d` holds `05-cilium.conflist` (`cilium-cni`) with
+  no stray CNI configs.
+- `cni-daemons`: `kube-system/cilium` is Ready on the node.
 
 Cluster checks:
-- `longhorn`: Longhorn nodes are Ready and Schedulable, and attached volumes
-  are healthy.
-- `seaweedfs`: `SeaweedFS_volumeServer_read_only_volumes` is 0 and reported by
-  every volume server.
 - `pods`: every pod is Ready or Succeeded. Pods under two minutes old are left
-  to settle, and Failed tombstones are left to pod-gc.
+  to settle, and Failed tombstones are reported without blocking.
 - `flux`: every object is Ready at its current generation and none is
   suspended.
-- `alerts`: Watchdog must be present, because without it an empty list proves
-  nothing. Any other firing alert fails, with two exceptions: an alert named in
-  `ACCEPT_ALERTS` after assessment, and `NodeUnexpectedReboot` or
-  `MultusDaemonRestarting` for the target after its reboot or for a `REBOOTED`
-  node. `PodBypassedMultus` and `CronJobSuccessOverdue` fail unless accepted.
 - `disruption-budgets`: no budget may be below its healthy minimum. Before
-  cordon, every budget covering a pod on the node must allow a disruption, so the
-  SeaweedFS and CoreDNS budgets hold through the drain. Two kinds of budget are
-  released by their controllers after cordon. Longhorn instance-manager budgets
-  are released when every volume has a healthy replica elsewhere, which
-  `longhorn` gates. A CloudNativePG primary budget passes only when every instance
-  of its cluster is ready to take over.
+  cordon, every budget covering a pod on the node must allow a disruption.
 
 `WAIT=<seconds>` reruns failing checks every 20 seconds until one full pass, or
 until the time runs out. `REBOOTED=<nodes>` names the nodes already rolled in this

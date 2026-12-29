@@ -46,12 +46,11 @@ from node_gate_fixture import (  # noqa: E402
     find_named,
     find_pod,
     healthy,
-    instance_manager_name,
     respond,
 )
 
 
-NOW = datetime(2026, 10, 23, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
 
 class FakeRunner:
@@ -102,7 +101,7 @@ class HealthyClusterTests(unittest.TestCase):
     def test_every_phase_passes_on_a_healthy_cluster(self) -> None:
         for phase in ("pre", "return", "post"):
             with self.subTest(phase=phase):
-                result, runner = run(healthy(phase=phase), phase=phase)
+                result, _ = run(healthy(phase=phase), phase=phase)
                 self.assertEqual(failed(result), [], render(result))
                 self.assertTrue(result.passed)
                 self.assertEqual([item.id for item in result.results], list(PHASE_CHECKS[phase]))
@@ -334,15 +333,15 @@ class ControlPlaneTests(unittest.TestCase):
 
 
 class CniTests(unittest.TestCase):
-    def test_net_d_must_hold_only_the_multus_shim(self) -> None:
+    def test_net_d_must_hold_only_the_cilium_conflist(self) -> None:
         cases = (
-            ("stray Cilium config", lambda node: node["cni_dir"].append(["05-cilium.conflist", "-rw-------"]),
-             "unexpected /etc/cni/net.d/05-cilium.conflist"),
-            ("missing Multus config", lambda node: node["cni_dir"].pop(1), "00-multus.conf is missing"),
-            ("wrong plugin type", lambda node: node.update(multus_conf=json.dumps({"type": "cilium-cni"})),
-             "has type 'cilium-cni', expected multus-shim"),
-            ("whereabouts.d as a file", lambda node: node["cni_dir"].__setitem__(2, ["whereabouts.d", "-rw-r--r--"]),
-             "unexpected /etc/cni/net.d/whereabouts.d"),
+            ("stray Multus config", lambda node: node["cni_dir"].append(["00-multus.conf", "-rw-------"]),
+             "unexpected /etc/cni/net.d/00-multus.conf"),
+            ("missing Cilium config", lambda node: node["cni_dir"].pop(1), "05-cilium.conflist is missing"),
+            ("wrong plugin type", lambda node: node.update(cilium_conf=json.dumps({"name": "cilium", "plugins": [{"type": "bridge"}]})),
+             "has primary plugin type 'bridge', expected 'cilium-cni'"),
+            ("wrong cni name", lambda node: node.update(cilium_conf=json.dumps({"name": "other", "plugins": [{"type": "cilium-cni"}]})),
+             "has name 'other', expected 'cilium'"),
         )
         for name, mutate, message in cases:
             with self.subTest(case=name):
@@ -352,146 +351,40 @@ class CniTests(unittest.TestCase):
                 self.assertEqual(failed(result), ["cni-config"])
                 self.assertIn(message, problems(result, "cni-config"))
 
-    def test_cni_daemons_on_the_target_must_be_ready(self) -> None:
+    def test_leftover_whereabouts_dir_is_tolerated_before_reboot(self) -> None:
+        state = healthy()
+        state["talos"][LAN["k8s-2"]]["cni_dir"].append(["whereabouts.d", "drwxr-xr-x"])
+        result, _ = run(state)
+        self.assertEqual(failed(result), [], render(result))
+
+    def test_cilium_daemon_on_the_target_must_be_ready(self) -> None:
         state = healthy(phase="return")
-        multus = find_pod(state, "network", "kube-multus-ds-2")
-        multus["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
-        state["kube"]["pods"].remove(find_pod(state, "network", "storage-vxlan-2"))
+        cilium = find_pod(state, "kube-system", "cilium-2")
+        cilium["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
         result, _ = run(state, phase="return")
         self.assertEqual(failed(result), ["cni-daemons"])
-        text = problems(result, "cni-daemons")
-        self.assertIn("network/kube-multus-ds-2 on k8s-2 is not Ready", text)
-        self.assertIn("no network/storage-vxlan pod on k8s-2", text)
-
-
-class InstanceManagerTests(unittest.TestCase):
-    @staticmethod
-    def without_storage_network(state: dict, node: str) -> None:
-        manager = find_pod(state, "storage", instance_manager_name(node))
-        annotations = manager["metadata"]["annotations"]
-        status = [entry for entry in json.loads(annotations["k8s.v1.cni.cncf.io/network-status"])
-                  if entry["interface"] != "lhnet1"]
-        annotations["k8s.v1.cni.cncf.io/network-status"] = json.dumps(status)
-
-    def test_an_instance_manager_without_lhnet1_fails_on_any_node(self) -> None:
-        state = healthy()
-        self.without_storage_network(state, "k8s-3")
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["instance-managers"])
-        self.assertIn(f"{instance_manager_name('k8s-3')} on k8s-3 has no lhnet1", problems(result, "instance-managers"))
-
-    def test_replicas_must_serve_on_their_instance_manager_storage_ip(self) -> None:
-        state = healthy()
-        find_named(state["kube"]["longhorn-replicas"], "pvc-0-r-2")["status"]["storageIP"] = "10.42.2.10"
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["instance-managers"])
-        self.assertIn("serve on 10.42.2.10, not its storage IP 10.100.1.22", problems(result, "instance-managers"))
-
-    def test_lhnet1_must_sit_in_the_storage_network(self) -> None:
-        state = healthy()
-        state["kube"]["storage-network"]["spec"]["config"] = json.dumps({"ipam": {"range": "10.100.9.0/24"}})
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["instance-managers"])
-        self.assertIn("outside 10.100.9.0/24", problems(result, "instance-managers"))
-
-    def test_every_node_needs_an_instance_manager(self) -> None:
-        state = healthy()
-        state["kube"]["pods"].remove(find_pod(state, "storage", instance_manager_name("k8s-1")))
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["instance-managers"])
-        self.assertIn("no Longhorn instance manager pod on k8s-1", problems(result, "instance-managers"))
-
-
-class MultusStatusTests(unittest.TestCase):
-    def test_after_the_reboot_every_pod_network_pod_went_through_multus(self) -> None:
-        state = healthy(phase="post")
-        missing = find_pod(state, "demo", "web-2")
-        del missing["metadata"]["annotations"]["k8s.v1.cni.cncf.io/network-status"]
-        stale = find_pod(state, "storage", "seaweedfs-volume-1")
-        stale["status"].update(podIP="10.42.2.99", podIPs=[{"ip": "10.42.2.99"}])
-        stale["status"]["conditions"].append(
-            {"type": "PodReadyToStartContainers", "status": "True", "lastTransitionTime": "2026-10-23T11:50:00Z"}
-        )
-        result, _ = run(state, phase="post")
-        self.assertEqual(failed(result), ["multus-status"])
-        text = problems(result, "multus-status")
-        self.assertIn("demo/web-2 (sandbox since unknown) has no network-status: it started without Multus", text)
-        self.assertIn(
-            "storage/seaweedfs-volume-1 (sandbox since 2026-10-23T11:50:00Z) network-status lists ['10.42.2.20'], "
-            "but the pod IP is 10.42.2.99",
-            text,
-        )
-
-    def test_a_requested_attachment_must_be_present(self) -> None:
-        state = healthy(phase="return")
-        InstanceManagerTests.without_storage_network(state, "k8s-2")
-        result, _ = run(state, phase="return")
-        self.assertEqual(failed(result), ["instance-managers", "multus-status"])
-        self.assertIn("requested storage/longhorn-storage but Multus did not attach it", problems(result, "multus-status"))
-
-    def test_before_cordon_pods_from_an_earlier_boot_do_not_gate(self) -> None:
-        state = healthy()
-        del find_pod(state, "demo", "web-2")["metadata"]["annotations"]["k8s.v1.cni.cncf.io/network-status"]
-        result, _ = run(state)
-        self.assertNotIn("multus-status", [item.id for item in result.results])
-        self.assertTrue(result.passed)
-
-
-class StorageTests(unittest.TestCase):
-    def test_volumes_must_be_healthy_and_longhorn_nodes_schedulable(self) -> None:
-        state = healthy()
-        state["kube"]["longhorn-volumes"][0]["status"]["robustness"] = "degraded"
-        state["kube"]["longhorn-volumes"].append(
-            {"metadata": {"name": "pvc-idle"}, "status": {"state": "detached", "robustness": "unknown"}}
-        )
-        find_named(state["kube"]["longhorn-nodes"], "k8s-1")["status"]["conditions"][1] = {
-            "type": "Schedulable", "status": "False", "reason": "KubernetesNodeCordoned",
-        }
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["longhorn"])
-        text = problems(result, "longhorn")
-        self.assertIn("volume pvc-0 (storage/data-0) is attached/degraded", text)
-        self.assertIn("Longhorn node k8s-1 is not Schedulable: KubernetesNodeCordoned", text)
-        self.assertNotIn("pvc-idle", text)
-
-    def test_seaweedfs_gauge_must_read_zero_from_every_volume_server(self) -> None:
-        state = healthy()
-        state["kube"]["seaweedfs-gauge"][0]["value"] = [0, "2"]
-        state["kube"]["seaweedfs-gauge"][0]["metric"]["collection"] = "loki"
-        state["kube"]["seaweedfs-gauge"].pop()
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["seaweedfs"])
-        text = problems(result, "seaweedfs")
-        self.assertIn("seaweedfs-volume-0 reports 2 IsReadOnly volumes in collection loki", text)
-        self.assertIn("no read-only gauge from seaweedfs-volume-2", text)
-
-    def test_unreadable_prometheus_fails_instead_of_passing_empty(self) -> None:
-        state = healthy()
-        state["kube_errors"]["seaweedfs-gauge"] = "Error from server (ServiceUnavailable): no endpoints available"
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["seaweedfs"])
-        self.assertIn("could not read the SeaweedFS read-only gauge", problems(result, "seaweedfs"))
+        self.assertIn("kube-system/cilium-2 on k8s-2 is not Ready", problems(result, "cni-daemons"))
 
 
 class ClusterTests(unittest.TestCase):
     def test_unhealthy_pods_fail_while_starting_and_failed_pods_do_not(self) -> None:
         state = healthy()
-        web = find_pod(state, "demo", "web-1")
-        web["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
-        web["status"]["containerStatuses"][0].update(ready=False, state={"waiting": {"reason": "CrashLoopBackOff"}})
-        starting = json.loads(json.dumps(find_pod(state, "demo", "web-3")))
-        starting["metadata"].update(name="web-4", creationTimestamp=(NOW - timedelta(seconds=30)).isoformat())
+        dns = find_pod(state, "kube-system", "coredns-1")
+        dns["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
+        dns["status"]["containerStatuses"][0].update(ready=False, state={"waiting": {"reason": "CrashLoopBackOff"}})
+        starting = json.loads(json.dumps(find_pod(state, "kube-system", "coredns-3")))
+        starting["metadata"].update(name="coredns-4", creationTimestamp=(NOW - timedelta(seconds=30)).isoformat())
         starting["status"] = {"phase": "Pending"}
-        tombstone = json.loads(json.dumps(find_pod(state, "demo", "web-3")))
-        tombstone["metadata"]["name"] = "web-5"
+        tombstone = json.loads(json.dumps(find_pod(state, "kube-system", "coredns-3")))
+        tombstone["metadata"]["name"] = "coredns-5"
         tombstone["status"] = {"phase": "Failed", "reason": "Evicted"}
         state["kube"]["pods"] += [starting, tombstone]
         result, _ = run(state)
         self.assertEqual(failed(result), ["pods"])
-        self.assertIn("demo/web-1 on k8s-1 is Running, web CrashLoopBackOff", problems(result, "pods"))
-        self.assertNotIn("web-4", problems(result, "pods"))
-        self.assertNotIn("web-5", problems(result, "pods"))
-        self.assertEqual(check(result, "pods").details["failed_tombstones"], ["demo/web-5 on k8s-3"])
+        self.assertIn("kube-system/coredns-1 on k8s-1 is Running, coredns CrashLoopBackOff", problems(result, "pods"))
+        self.assertNotIn("coredns-4", problems(result, "pods"))
+        self.assertNotIn("coredns-5", problems(result, "pods"))
+        self.assertEqual(check(result, "pods").details["failed_tombstones"], ["kube-system/coredns-5 on k8s-3"])
 
     def test_flux_objects_must_be_ready_current_and_resumed(self) -> None:
         state = healthy()
@@ -502,129 +395,53 @@ class ClusterTests(unittest.TestCase):
         result, _ = run(state)
         self.assertEqual(failed(result), ["flux"])
         text = problems(result, "flux")
-        self.assertIn("Kustomization flux-system/cluster is not Ready: BuildFailed", text)
-        self.assertIn("HelmRelease storage/longhorn has not reconciled generation 2", text)
+        self.assertIn("Kustomization flux-system/cluster-apps is not Ready: BuildFailed", text)
+        self.assertIn("HelmRelease kube-system/cilium has not reconciled generation 2", text)
         self.assertIn("GitRepository flux-system/flux-system is suspended", text)
-
-
-def alert(name: str, state: str = "active", **labels) -> dict:
-    return {
-        "labels": {"alertname": name, "severity": "warning", **labels},
-        "status": {"state": state},
-        "annotations": {"summary": f"{name} summary"},
-    }
-
-
-class AlertTests(unittest.TestCase):
-    def test_unexpected_alerts_fail_and_accepted_ones_pass(self) -> None:
-        state = healthy()
-        state["kube"]["alerts"].append(alert("CronJobSuccessOverdue", namespace="storage"))
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["alerts"])
-        self.assertIn("CronJobSuccessOverdue (warning) on storage: CronJobSuccessOverdue summary", problems(result, "alerts"))
-        result, _ = run(state, accepted_alerts=frozenset({"CronJobSuccessOverdue"}))
-        self.assertEqual(failed(result), [])
-        self.assertEqual(len(check(result, "alerts").details["accepted"]), 1)
-
-    def test_reboot_alerts_are_expected_only_for_rebooted_nodes(self) -> None:
-        reboot = alert("NodeUnexpectedReboot", severity="critical", instance=f"{LAN['k8s-2']}:9100")
-        restart = alert("MultusDaemonRestarting", namespace="network", pod="kube-multus-ds-2")
-        state = healthy(phase="post")
-        state["kube"]["alerts"] += [reboot, restart]
-        result, _ = run(state, phase="post")
-        self.assertEqual(failed(result), [], render(result))
-        self.assertEqual(len(check(result, "alerts").details["expected_after_reboot"]), 2)
-
-        state = healthy(node="k8s-3")
-        state["kube"]["alerts"].append(reboot)
-        result, _ = run(state, node="k8s-3")
-        self.assertEqual(failed(result), ["alerts"])
-        self.assertIn("NodeUnexpectedReboot (critical) on k8s-2", problems(result, "alerts"))
-        result, _ = run(state, node="k8s-3", rebooted=frozenset({"k8s-2"}))
-        self.assertEqual(failed(result), [])
-
-    def test_pod_bypassing_multus_is_never_expected(self) -> None:
-        state = healthy(phase="post")
-        state["kube"]["alerts"].append(alert("PodBypassedMultus", namespace="demo", pod="web-2"))
-        result, _ = run(state, phase="post")
-        self.assertEqual(failed(result), ["alerts"])
-        self.assertIn("PodBypassedMultus (warning) on k8s-2", problems(result, "alerts"))
-
-    def test_without_watchdog_an_empty_alert_list_proves_nothing(self) -> None:
-        state = healthy()
-        state["kube"]["alerts"] = []
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["alerts"])
-        self.assertIn("Watchdog is not active", problems(result, "alerts"))
-        state = healthy()
-        state["kube_errors"]["alerts"] = "Error from server (ServiceUnavailable): no endpoints available"
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["alerts"])
-        self.assertIn("could not read Alertmanager alerts", problems(result, "alerts"))
-
-    def test_silenced_alerts_are_reported_without_failing(self) -> None:
-        state = healthy()
-        state["kube"]["alerts"].append(alert("NodePhysicalFanStoppedOrUnstable", state="suppressed"))
-        result, _ = run(state)
-        self.assertEqual(failed(result), [])
-        self.assertEqual(len(check(result, "alerts").details["silenced_or_inhibited"]), 1)
 
 
 class DisruptionBudgetTests(unittest.TestCase):
     def test_a_budget_that_would_block_the_drain_fails_before_cordon(self) -> None:
         state = healthy()
-        web = find_named(state["kube"]["pdbs"], "web", "demo")
-        web["status"]["disruptionsAllowed"] = 0
+        dns = find_named(state["kube"]["pdbs"], "coredns", "kube-system")
+        dns["status"]["disruptionsAllowed"] = 0
         result, _ = run(state)
         self.assertEqual(failed(result), ["disruption-budgets"])
-        self.assertIn("demo/web allows 0 disruptions and covers web-2 on k8s-2", problems(result, "disruption-budgets"))
-        web["spec"]["selector"] = {"matchLabels": {"app": "web"}, "matchExpressions": [
+        self.assertIn("kube-system/coredns allows 0 disruptions and covers coredns-2 on k8s-2", problems(result, "disruption-budgets"))
+        dns["spec"]["selector"] = {"matchLabels": {"k8s-app": "kube-dns"}, "matchExpressions": [
             {"key": "tier", "operator": "Exists"}
         ]}
         self.assertEqual(failed(run(state)[0]), [])
 
-    def test_controller_released_budgets_pass_when_the_controller_can_act(self) -> None:
-        result, _ = run(healthy())
-        released = "\n".join(check(result, "disruption-budgets").details["released_by_controller"])
-        self.assertIn("storage/" + instance_manager_name("k8s-2"), released)
-        self.assertIn("registries/harbor-postgres-primary: CloudNativePG switches harbor-postgres-2", released)
-
-        state = healthy()
-        state["kube"]["cnpg-clusters"][0]["status"]["readyInstances"] = 2
-        result, _ = run(state)
-        self.assertEqual(failed(result), ["disruption-budgets"])
-        self.assertIn("2/3 instances ready", problems(result, "disruption-budgets"))
-        self.assertEqual(failed(run(state, node="k8s-1")[0]), [])
-
     def test_after_uncordon_budgets_must_be_back_at_their_minimum(self) -> None:
         state = healthy(phase="post")
-        find_named(state["kube"]["pdbs"], "seaweedfs-volume")["status"].update(currentHealthy=1, disruptionsAllowed=0)
-        find_named(state["kube"]["pdbs"], "web")["metadata"]["generation"] = 2
+        find_named(state["kube"]["pdbs"], "envoy-gateway")["status"].update(currentHealthy=1, disruptionsAllowed=0)
+        find_named(state["kube"]["pdbs"], "coredns")["metadata"]["generation"] = 2
         result, _ = run(state, phase="post")
         self.assertEqual(failed(result), ["disruption-budgets"])
         text = problems(result, "disruption-budgets")
-        self.assertIn("storage/seaweedfs-volume has 1 healthy pods, below its minimum of 2", text)
-        self.assertIn("demo/web status has not observed its current generation", text)
+        self.assertIn("network/envoy-gateway has 1 healthy pods, below its minimum of 2", text)
+        self.assertIn("kube-system/coredns status has not observed its current generation", text)
 
 
 class WaitTests(unittest.TestCase):
     def test_wait_retries_until_every_check_passes(self) -> None:
         state = healthy(phase="post")
-        state["kube"]["longhorn-volumes"][0]["status"]["robustness"] = "degraded"
+        state["kube"]["flux"][0]["status"]["observedGeneration"] = 1
         moments = iter(range(0, 1000, 5))
         messages: list[str] = []
 
         def heal(seconds: float) -> None:
-            state["kube"]["longhorn-volumes"][0]["status"]["robustness"] = "healthy"
+            state["kube"]["flux"][0]["status"]["observedGeneration"] = 2
 
         result, _ = run(state, phase="post", wait=300, clock=lambda: next(moments), sleep=heal, progress=messages.append)
         self.assertTrue(result.passed, render(result))
         self.assertEqual(result.attempts, 2)
-        self.assertIn("attempt 1: FAIL longhorn", messages[0])
+        self.assertIn("attempt 1: FAIL flux", messages[0])
 
     def test_wait_stops_at_the_deadline(self) -> None:
         state = healthy(phase="post")
-        state["kube"]["longhorn-volumes"][0]["status"]["robustness"] = "degraded"
+        state["kube"]["flux"][0]["status"]["observedGeneration"] = 1
         now = [0.0]
         sleeps: list[float] = []
 
@@ -636,7 +453,7 @@ class WaitTests(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertEqual(sleeps, [20, 20, 10])
         self.assertEqual(result.attempts, 4)
-        self.assertIn("NODE GATE FAIL k8s-2 phase=post: longhorn", render(result))
+        self.assertIn("NODE GATE FAIL k8s-2 phase=post: flux", render(result))
 
 
 class ReportTests(unittest.TestCase):
@@ -663,8 +480,8 @@ NODE            MEMBER             DB SIZE   IN USE           LEADER            
 """
 LS_LONG = """\
 NODE           MODE         UID   GID   SIZE(B)   LASTMOD           LABEL                             NAME
-192.168.1.98   drwx------   0     0     80        Oct 23 10:59:01   system_u:object_r:cni_conf_t:s0   .
-192.168.1.98   -rw-------   0     0     171       Oct 23 10:59:01   system_u:object_r:cni_conf_t:s0   00-multus.conf
+192.168.1.98   drwx------   0     0     80        Dec 29 12:34:31   system_u:object_r:cni_conf_t:s0   .
+192.168.1.98   -rw-------   0     0     191       Dec 29 12:34:31   system_u:object_r:cni_conf_t:s0   05-cilium.conflist
 """
 
 
@@ -676,7 +493,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rows[1]["LEADER"], "8626e6c4157f9b39")
         self.assertEqual(rows[1]["ERRORS"], "")
         listing = parse_table(LS_LONG)
-        self.assertEqual([(row["MODE"], row["NAME"]) for row in listing], [("drwx------", "."), ("-rw-------", "00-multus.conf")])
+        self.assertEqual([(row["MODE"], row["NAME"]) for row in listing], [("drwx------", "."), ("-rw-------", "05-cilium.conflist")])
 
     def test_committed_talconfig_and_talenv_resolve(self) -> None:
         addresses = talconfig_addresses((REPO / "talos" / "talconfig.yaml").read_text(), INVENTORY)
@@ -736,7 +553,7 @@ class CommandLineTests(unittest.TestCase):
         report_path = self.root / "reports" / "k8s-2-pre.json"
         result = self.gate(healthy(), "--node", "k8s-2", "--phase", "pre", *self.versions(), "--report", str(report_path))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("NODE GATE PASS k8s-2 phase=pre (15/15 checks, 1 attempt)", result.stdout)
+        self.assertIn("NODE GATE PASS k8s-2 phase=pre (11/11 checks, 1 attempt)", result.stdout)
         document = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertEqual((document["verdict"], document["node"], document["phase"]), ("PASS", "k8s-2", "pre"))
         self.assertEqual(document["talos_target_source"], "override")
@@ -746,10 +563,10 @@ class CommandLineTests(unittest.TestCase):
 
     def test_a_failed_check_exits_one(self) -> None:
         state = healthy(phase="post")
-        state["kube"]["longhorn-volumes"][0]["status"]["robustness"] = "degraded"
+        state["kube"]["flux"][0]["status"]["observedGeneration"] = 1
         result = self.gate(state, "--node", "k8s-2", "--phase", "post", *self.versions())
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("NODE GATE FAIL k8s-2 phase=post: longhorn", result.stdout)
+        self.assertIn("NODE GATE FAIL k8s-2 phase=post: flux", result.stdout)
 
     def test_the_gate_refuses_to_start_without_a_resolvable_target(self) -> None:
         cases = (

@@ -11,7 +11,7 @@ an unconfigured source from fetching. Keep the URL, application inventory and
 credentials out of public documentation, issues and commits.
 
 ESO reads `auxiliary-git/username` and `auxiliary-git/password` from vault `anton`.
-The fine-grained GitHub token must have Contents read/write for only the additional
+The fine-grained GitHub token must have Contents read-only for only the additional
 repository. It must not have access to this public repository.
 
 The public cluster root and this connector's workload root receive the same child

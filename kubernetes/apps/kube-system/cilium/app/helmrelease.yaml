@@ -59,6 +59,11 @@ spec:
       enabled: true
     hubble:
       enabled: true
+      tls:
+        auto:
+          enabled: true
+          method: cronJob
+          certValidityDuration: 1095
       relay:
         enabled: true
         rollOutPods: true

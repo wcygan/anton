@@ -18,7 +18,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 
-from node_gate import ALERTMANAGER_ALERTS, FLUX_KINDS, PROMETHEUS_QUERY, talconfig_addresses  # noqa: E402
+from node_gate import FLUX_KINDS, talconfig_addresses  # noqa: E402
 
 
 CONTEXT = "tailscale-operator.example-tailnet.ts.net"
@@ -28,7 +28,6 @@ TAILSCALE = {name: f"100.64.0.{index}" for index, name in enumerate(INVENTORY, s
 TALOS = "v1.14.4"
 KUBERNETES = "v1.37.1"
 CREATED = "2026-10-23T00:00:00Z"
-STORAGE_IPS = {name: f"10.100.1.{20 + index}" for index, name in enumerate(INVENTORY, start=1)}
 TALOS_VERBS = {("get",), ("ls",), ("read",), ("etcd", "members"), ("etcd", "status")}
 
 
@@ -45,20 +44,16 @@ def pod(
     labels: dict[str, str] | None = None,
     host_network: bool = False,
     ip: str | None = None,
-    networks: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
     image: str = "registry.example/app:1",
 ) -> dict[str, Any]:
-    annotations: dict[str, str] = {}
     pod_ip = LAN[node] if host_network else ip
-    if not host_network:
-        status = [{"name": "cilium", "interface": "eth0", "ips": [pod_ip], "default": True, "dns": {}}]
-        annotations["k8s.v1.cni.cncf.io/network-status"] = json.dumps(status + (attachments or []))
-    if networks:
-        annotations["k8s.v1.cni.cncf.io/networks"] = networks
     metadata: dict[str, Any] = {
-        "namespace": namespace, "name": name, "uid": f"uid-{namespace}-{name}",
-        "creationTimestamp": CREATED, "labels": labels or {}, "annotations": annotations,
+        "namespace": namespace,
+        "name": name,
+        "uid": f"uid-{namespace}-{name}",
+        "creationTimestamp": CREATED,
+        "labels": labels or {},
+        "annotations": {},
     }
     if owner:
         metadata["ownerReferences"] = [{"kind": owner[0], "name": owner[1], "controller": True}]
@@ -66,86 +61,49 @@ def pod(
         "metadata": metadata,
         "spec": {"nodeName": node, "hostNetwork": host_network, "containers": [{"name": name.split("-")[0], "image": image}]},
         "status": {
-            "phase": "Running", "podIP": pod_ip, "podIPs": [{"ip": pod_ip}],
+            "phase": "Running",
+            "podIP": pod_ip,
+            "podIPs": [{"ip": pod_ip}],
             "conditions": [{"type": "Ready", "status": "True"}],
             "containerStatuses": [{"name": name.split("-")[0], "ready": True, "restartCount": 0, "state": {"running": {}}}],
         },
     }
 
 
-def instance_manager_name(node: str) -> str:
-    return f"instance-manager-{_index(node):032x}"
-
-
 def _pods() -> list[dict[str, Any]]:
     pods = []
     for node in INVENTORY:
         i = _index(node)
-        pods += [
-            pod("kube-system", f"cilium-{i}", node, owner=("DaemonSet", "cilium"), host_network=True),
-            pod("network", f"kube-multus-ds-{i}", node, owner=("DaemonSet", "kube-multus-ds"), host_network=True),
-            pod("network", f"whereabouts-{i}", node, owner=("DaemonSet", "whereabouts"), host_network=True),
-            pod("network", f"storage-vxlan-{i}", node, owner=("DaemonSet", "storage-vxlan"), host_network=True),
-        ]
+        pods.append(pod("kube-system", f"cilium-{i}", node, owner=("DaemonSet", "cilium"), host_network=True))
         for component in ("kube-apiserver", "kube-controller-manager", "kube-scheduler"):
             pods.append(pod(
                 "kube-system", f"{component}-{node}", node, owner=("Node", node), host_network=True,
                 image=f"registry.k8s.io/{component}:{KUBERNETES}",
             ))
-        pods.append(pod(
-            "storage", instance_manager_name(node), node,
-            labels={"longhorn.io/component": "instance-manager", "longhorn.io/node": node},
-            ip=f"10.42.{i}.10",
-            networks=json.dumps([{"namespace": "storage", "name": "longhorn-storage", "interface": "lhnet1"}]),
-            attachments=[{"name": "storage/longhorn-storage", "interface": "lhnet1", "ips": [STORAGE_IPS[node]]}],
-        ))
-        pods.append(pod(
-            "storage", f"seaweedfs-volume-{i - 1}", node, owner=("StatefulSet", "seaweedfs-volume"),
-            labels={"app.kubernetes.io/instance": "seaweedfs", "app.kubernetes.io/component": "volume"},
-            ip=f"10.42.{i}.20",
-        ))
-        pods.append(pod("demo", f"web-{i}", node, owner=("ReplicaSet", "web-abc"), labels={"app": "web"}, ip=f"10.42.{i}.30"))
-        pods.append(pod(
-            "registries", f"harbor-postgres-{i}", node, owner=("Cluster", "harbor-postgres"),
-            labels={"cnpg.io/cluster": "harbor-postgres", "cnpg.io/instanceRole": "primary" if node == "k8s-2" else "replica"},
-            ip=f"10.42.{i}.40",
-        ))
+        pods.append(pod("kube-system", f"coredns-{i}", node, owner=("ReplicaSet", "coredns-abc"), labels={"k8s-app": "kube-dns"}, ip=f"10.42.{i}.10"))
+        pods.append(pod("network", f"envoy-gateway-{i}", node, owner=("ReplicaSet", "envoy-abc"), labels={"app.kubernetes.io/name": "envoy-gateway"}, ip=f"10.42.{i}.20"))
     return pods
 
 
-def _budget(namespace: str, name: str, match: dict[str, str], *, allowed: int, healthy: int, desired: int,
-            owner: dict[str, Any] | None = None) -> dict[str, Any]:
-    metadata: dict[str, Any] = {"namespace": namespace, "name": name, "generation": 1}
-    if owner:
-        metadata["ownerReferences"] = [owner]
+def _budget(namespace: str, name: str, match: dict[str, str], *, allowed: int, healthy: int, desired: int) -> dict[str, Any]:
     return {
-        "metadata": metadata,
+        "metadata": {"namespace": namespace, "name": name, "generation": 1},
         "spec": {"selector": {"matchLabels": match}},
         "status": {
-            "observedGeneration": 1, "disruptionsAllowed": allowed,
-            "currentHealthy": healthy, "desiredHealthy": desired, "expectedPods": healthy,
+            "observedGeneration": 1,
+            "disruptionsAllowed": allowed,
+            "currentHealthy": healthy,
+            "desiredHealthy": desired,
+            "expectedPods": healthy,
         },
     }
 
 
 def _budgets() -> list[dict[str, Any]]:
-    budgets = [
-        _budget("demo", "web", {"app": "web"}, allowed=1, healthy=3, desired=2),
-        _budget("storage", "seaweedfs-volume",
-                {"app.kubernetes.io/instance": "seaweedfs", "app.kubernetes.io/component": "volume"},
-                allowed=1, healthy=3, desired=2),
-        _budget("registries", "harbor-postgres-primary",
-                {"cnpg.io/cluster": "harbor-postgres", "cnpg.io/instanceRole": "primary"},
-                allowed=0, healthy=1, desired=1,
-                owner={"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "harbor-postgres", "controller": True}),
+    return [
+        _budget("kube-system", "coredns", {"k8s-app": "kube-dns"}, allowed=1, healthy=3, desired=2),
+        _budget("network", "envoy-gateway", {"app.kubernetes.io/name": "envoy-gateway"}, allowed=1, healthy=3, desired=2),
     ]
-    for node in INVENTORY:
-        budgets.append(_budget(
-            "storage", instance_manager_name(node),
-            {"longhorn.io/component": "instance-manager", "longhorn.io/node": node},
-            allowed=0, healthy=1, desired=1,
-        ))
-    return budgets
 
 
 def _ready(kind: str, namespace: str, name: str) -> dict[str, Any]:
@@ -173,54 +131,10 @@ def healthy(node: str = "k8s-2", phase: str = "pre") -> dict[str, Any]:
         "nodes": nodes,
         "pods": _pods(),
         "pdbs": _budgets(),
-        "storage-network": {
-            "metadata": {"namespace": "storage", "name": "longhorn-storage"},
-            "spec": {"config": json.dumps({"type": "macvlan", "ipam": {"type": "whereabouts", "range": "10.100.1.0/24"}})},
-        },
-        "longhorn-volumes": [
-            {
-                "metadata": {"name": f"pvc-{index}"},
-                "status": {"state": "attached", "robustness": "healthy",
-                           "kubernetesStatus": {"namespace": "storage", "pvcName": f"data-{index}"}},
-            }
-            for index in range(2)
-        ],
-        "longhorn-replicas": [
-            {
-                "metadata": {"name": f"pvc-0-r-{_index(name)}"},
-                "spec": {"nodeID": name, "desireState": "running"},
-                "status": {"currentState": "running", "instanceManagerName": instance_manager_name(name),
-                           "storageIP": STORAGE_IPS[name]},
-            }
-            for name in INVENTORY
-        ],
-        "longhorn-nodes": [
-            {"metadata": {"name": name}, "status": {"conditions": [
-                {"type": "Ready", "status": "True"}, {"type": "Schedulable", "status": "True"},
-            ]}}
-            for name in INVENTORY
-        ],
-        "longhorn-instance-managers": [
-            {"metadata": {"name": instance_manager_name(name)},
-             "status": {"instanceEngines": {}, "instanceReplicas": {f"pvc-0-r-{_index(name)}": {}}}}
-            for name in INVENTORY
-        ],
-        "cnpg-clusters": [{
-            "metadata": {"namespace": "registries", "name": "harbor-postgres"},
-            "spec": {"instances": 3}, "status": {"readyInstances": 3},
-        }],
         "flux": [
-            _ready("Kustomization", "flux-system", "cluster"),
-            _ready("HelmRelease", "storage", "longhorn"),
+            _ready("Kustomization", "flux-system", "cluster-apps"),
+            _ready("HelmRelease", "kube-system", "cilium"),
             _ready("GitRepository", "flux-system", "flux-system"),
-        ],
-        "alerts": [
-            {"labels": {"alertname": "Watchdog", "severity": "none"}, "status": {"state": "active"}, "annotations": {}},
-            {"labels": {"alertname": "InfoInhibitor", "severity": "none"}, "status": {"state": "suppressed"}, "annotations": {}},
-        ],
-        "seaweedfs-gauge": [
-            {"metric": {"pod": f"seaweedfs-volume-{index}", "type": "IsReadOnly", "namespace": "storage"}, "value": [0, "0"]}
-            for index in range(3)
         ],
     }
     talos = {}
@@ -233,10 +147,11 @@ def healthy(node: str = "k8s-2", phase: str = "pre") -> dict[str, Any]:
                 for service in ("apid", "containerd", "cri", "etcd", "kubelet", "machined", "trustd", "udevd")
             } | {"dashboard": {"running": True, "healthy": False, "unknown": True}},
             "machine": {"stage": "running", "status": {"ready": True, "unmetConditions": []}},
-            "cni_dir": [[".", "drwx------"], ["00-multus.conf", "-rw-------"], ["whereabouts.d", "drwxr-xr-x"]],
-            "multus_conf": json.dumps({
-                "cniVersion": "0.3.1", "name": "multus-cni-network", "type": "multus-shim",
-                "clusterNetwork": "/etc/cni/multus/net.d/05-cilium.conflist",
+            "cni_dir": [[".", "drwx------"], ["05-cilium.conflist", "-rw-------"]],
+            "cilium_conf": json.dumps({
+                "cniVersion": "1.0.0",
+                "name": "cilium",
+                "plugins": [{"type": "cilium-cni", "enable-debug": False}],
             }),
             "etcd_errors": "",
         }
@@ -260,13 +175,17 @@ def healthy(node: str = "k8s-2", phase: str = "pre") -> dict[str, Any]:
 
 
 def find_pod(state: dict[str, Any], namespace: str, name: str) -> dict[str, Any]:
-    return next(item for item in state["kube"]["pods"]
-                if item["metadata"]["namespace"] == namespace and item["metadata"]["name"] == name)
+    return next(
+        item for item in state["kube"]["pods"]
+        if item["metadata"]["namespace"] == namespace and item["metadata"]["name"] == name
+    )
 
 
 def find_named(items: list[dict[str, Any]], name: str, namespace: str | None = None) -> dict[str, Any]:
-    return next(item for item in items if item["metadata"]["name"] == name
-                and (namespace is None or item["metadata"].get("namespace") == namespace))
+    return next(
+        item for item in items
+        if item["metadata"]["name"] == name and (namespace is None or item["metadata"].get("namespace") == namespace)
+    )
 
 
 # --- Responder -------------------------------------------------------------
@@ -284,8 +203,10 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
 
 def _resource(address: str, namespace: str, kind: str, identifier: str, spec: dict[str, Any]) -> dict[str, Any]:
     return {
-        "metadata": {"created": CREATED, "id": identifier, "namespace": namespace, "phase": "running",
-                     "type": kind, "updated": CREATED, "version": 1},
+        "metadata": {
+            "created": CREATED, "id": identifier, "namespace": namespace, "phase": "running",
+            "type": kind, "updated": CREATED, "version": 1,
+        },
         "node": address,
         "spec": spec,
     }
@@ -363,7 +284,7 @@ def _talos(state: dict[str, Any], argv: list[str]) -> tuple[int, str, str]:
         return code, _table(headers, rows), err
     if verb == ("ls",):
         rows = [
-            [address, mode, "0", "0", "100", "Oct 23 10:59:01", "system_u:object_r:cni_conf_t:s0", name]
+            [address, mode, "0", "0", "100", "Dec 29 12:34:31", "system_u:object_r:cni_conf_t:s0", name]
             for address in answered for name, mode in state["talos"][address]["cni_dir"]
         ]
         if not rows:
@@ -372,7 +293,7 @@ def _talos(state: dict[str, Any], argv: list[str]) -> tuple[int, str, str]:
     if verb == ("read",):
         if not answered:
             return code, "", err
-        return 0, state["talos"][answered[0]]["multus_conf"], ""
+        return 0, state["talos"][answered[0]]["cilium_conf"], ""
     raise ValueError(f"unhandled talosctl verb {verb}")
 
 
@@ -380,11 +301,6 @@ KUBE_RESOURCES = {
     "nodes": "nodes",
     "pods": "pods",
     "poddisruptionbudgets.policy": "pdbs",
-    "volumes.longhorn.io": "longhorn-volumes",
-    "replicas.longhorn.io": "longhorn-replicas",
-    "nodes.longhorn.io": "longhorn-nodes",
-    "instancemanagers.longhorn.io": "longhorn-instance-managers",
-    "clusters.postgresql.cnpg.io": "cnpg-clusters",
     FLUX_KINDS: "flux",
 }
 
@@ -401,20 +317,8 @@ def _kubectl(state: dict[str, Any], argv: list[str]) -> tuple[int, str, str]:
     if context != state["context"]:
         return 1, "", f'error: context "{context}" does not exist\n'
     args = args[1:]
-    if args[0] == "--raw":
-        path = args[1]
-        if path == ALERTMANAGER_ALERTS:
-            source, body = "alerts", state["kube"]["alerts"]
-        elif path.startswith(PROMETHEUS_QUERY):
-            source = "seaweedfs-gauge"
-            body = {"status": "success", "data": {"resultType": "vector", "result": state["kube"]["seaweedfs-gauge"]}}
-        else:
-            raise ValueError(f"unsupported raw path {path}")
-    elif args[0] == "network-attachment-definitions.k8s.cni.cncf.io":
-        source, body = "storage-network", state["kube"]["storage-network"]
-    else:
-        source = KUBE_RESOURCES[args[0]]
-        body = {"apiVersion": "v1", "kind": "List", "items": state["kube"][source]}
+    source = KUBE_RESOURCES[args[0]]
+    body = {"apiVersion": "v1", "kind": "List", "items": state["kube"][source]}
     if source in state["kube_errors"]:
         return 1, "", state["kube_errors"][source] + "\n"
     return 0, json.dumps(body), ""

@@ -19,8 +19,6 @@ import math
 import re
 import subprocess
 import time
-import urllib.parse
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -30,34 +28,10 @@ from typing import Any, Callable, Mapping, Sequence
 
 PHASES = ("pre", "return", "post")
 
-STORAGE_NAMESPACE = "storage"
-STORAGE_NETWORK = "longhorn-storage"
-STORAGE_INTERFACE = "lhnet1"
 CNI_DIR = "/etc/cni/net.d"
-MULTUS_CONFIG = "00-multus.conf"
-CNI_DAEMONSETS = (
-    ("kube-system", "cilium"),
-    ("network", "kube-multus-ds"),
-    ("network", "whereabouts"),
-    ("network", "storage-vxlan"),
-)
+CILIUM_CONFIG = "05-cilium.conflist"
+CNI_DAEMONSETS = (("kube-system", "cilium"),)
 CONTROL_PLANE = ("kube-apiserver", "kube-controller-manager", "kube-scheduler")
-NETWORK_STATUS = "k8s.v1.cni.cncf.io/network-status"
-NETWORKS = "k8s.v1.cni.cncf.io/networks"
-ALWAYS_ACTIVE_ALERTS = frozenset({"Watchdog", "InfoInhibitor"})
-# Every reboot raises these: NodeUnexpectedReboot while uptime is under 30
-# minutes, MultusDaemonRestarting for the restart during boot. They are
-# tolerated only for the target after its reboot and for --rebooted nodes.
-REBOOT_ALERTS = frozenset({"NodeUnexpectedReboot", "MultusDaemonRestarting"})
-ALERTMANAGER_ALERTS = (
-    "/api/v1/namespaces/observability/services/"
-    "kube-prometheus-stack-alertmanager:9093/proxy/api/v2/alerts?active=true"
-)
-PROMETHEUS_QUERY = (
-    "/api/v1/namespaces/observability/services/"
-    "kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query="
-)
-SEAWEEDFS_READ_ONLY = f'SeaweedFS_volumeServer_read_only_volumes{{namespace="{STORAGE_NAMESPACE}"}}'
 FLUX_KINDS = ",".join(
     (
         "kustomizations.kustomize.toolkit.fluxcd.io",
@@ -172,18 +146,6 @@ class Kube:
 
     def object(self, *args: str) -> Observation:
         return self._json(*args, "-o", "json")
-
-    def raw(self, path: str) -> Observation:
-        return self._json("--raw", path)
-
-    def prometheus(self, query: str) -> Observation:
-        observation = self.raw(PROMETHEUS_QUERY + urllib.parse.quote(query, safe=""))
-        if observation.ok:
-            body = observation.value
-            if not isinstance(body, dict) or body.get("status") != "success":
-                return Observation(error=f"Prometheus query failed: {str(body)[:200]}")
-            observation.value = body.get("data", {}).get("result", [])
-        return observation
 
 
 def parse_json_stream(text: str) -> list[Any]:
@@ -319,15 +281,7 @@ SOURCE_LABELS = {
     "nodes": "Kubernetes nodes",
     "pods": "pods",
     "pdbs": "PodDisruptionBudgets",
-    "storage-network": f"NetworkAttachmentDefinition {STORAGE_NAMESPACE}/{STORAGE_NETWORK}",
-    "longhorn-volumes": "Longhorn volumes",
-    "longhorn-replicas": "Longhorn replicas",
-    "longhorn-nodes": "Longhorn nodes",
-    "longhorn-instance-managers": "Longhorn instance managers",
-    "cnpg-clusters": "CloudNativePG clusters",
     "flux": "Flux objects",
-    "alerts": "Alertmanager alerts",
-    "seaweedfs-gauge": "the SeaweedFS read-only gauge from Prometheus",
     "talos-nodenames": "Talos node names",
     "talos-version": "the Talos version",
     "talos-etcd-services": "Talos etcd service status",
@@ -336,7 +290,7 @@ SOURCE_LABELS = {
     "talos-services": "Talos services",
     "talos-machinestatus": "Talos machine status",
     "talos-cni-dir": f"the {CNI_DIR} listing",
-    "talos-multus-conf": f"{CNI_DIR}/{MULTUS_CONFIG}",
+    "talos-cilium-conf": f"{CNI_DIR}/{CILIUM_CONFIG}",
 }
 
 
@@ -363,17 +317,7 @@ def _kube_fetchers(kube: Kube) -> dict[str, Callable[[], Observation]]:
         "nodes": lambda: kube.items("nodes"),
         "pods": lambda: kube.items("pods", "-A"),
         "pdbs": lambda: kube.items("poddisruptionbudgets.policy", "-A"),
-        "storage-network": lambda: kube.object(
-            "network-attachment-definitions.k8s.cni.cncf.io", "-n", STORAGE_NAMESPACE, STORAGE_NETWORK
-        ),
-        "longhorn-volumes": lambda: kube.items("volumes.longhorn.io", "-n", STORAGE_NAMESPACE),
-        "longhorn-replicas": lambda: kube.items("replicas.longhorn.io", "-n", STORAGE_NAMESPACE),
-        "longhorn-nodes": lambda: kube.items("nodes.longhorn.io", "-n", STORAGE_NAMESPACE),
-        "longhorn-instance-managers": lambda: kube.items("instancemanagers.longhorn.io", "-n", STORAGE_NAMESPACE),
-        "cnpg-clusters": lambda: kube.items("clusters.postgresql.cnpg.io", "-A"),
         "flux": lambda: kube.items(FLUX_KINDS, "-A"),
-        "alerts": lambda: kube.raw(ALERTMANAGER_ALERTS),
-        "seaweedfs-gauge": lambda: kube.prometheus(SEAWEEDFS_READ_ONLY),
     }
 
 
@@ -387,7 +331,7 @@ def _talos_fetchers(talos: Talos, plan: Plan) -> dict[str, Callable[[], Observat
         "talos-services": lambda: talos.resources(target, "services"),
         "talos-machinestatus": lambda: talos.resources(target, "machinestatus"),
         "talos-cni-dir": lambda: talos.table(target, ("ls",), "-l", CNI_DIR),
-        "talos-multus-conf": lambda: talos.text(target, ("read",), f"{CNI_DIR}/{MULTUS_CONFIG}"),
+        "talos-cilium-conf": lambda: talos.text(target, ("read",), f"{CNI_DIR}/{CILIUM_CONFIG}"),
     }
 
 
@@ -539,37 +483,6 @@ def upgrade_step_problem(current: str, target: str) -> str | None:
     if want[0] != have[0] or want[1] > have[1] + 1:
         return f"{current} -> {target} skips a minor version; upgrade one minor at a time"
     return None
-
-
-def network_statuses(pod: Mapping[str, Any]) -> tuple[list[dict[str, Any]] | None, str | None]:
-    raw = (_meta(pod).get("annotations") or {}).get(NETWORK_STATUS)
-    if raw is None:
-        return None, None
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return [], "not JSON"
-    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
-        return [], "not a list of attachments"
-    return value, None
-
-
-def requested_networks(pod: Mapping[str, Any]) -> list[tuple[str, str | None]]:
-    """Return (namespace/name, interface) for each NetworkAttachmentDefinition a pod requests."""
-    raw = ((_meta(pod).get("annotations") or {}).get(NETWORKS) or "").strip()
-    namespace = _meta(pod).get("namespace")
-    if not raw:
-        return []
-    if raw.startswith("["):
-        return [
-            (f"{entry.get('namespace') or namespace}/{entry.get('name')}", entry.get("interface"))
-            for entry in json.loads(raw)
-        ]
-    requested = []
-    for item in raw.split(","):
-        name, _, interface = item.strip().partition("@")
-        requested.append((name if "/" in name else f"{namespace}/{name}", interface or None))
-    return requested
 
 
 def _nodes(snapshot: Snapshot) -> dict[str, Mapping[str, Any]]:
@@ -811,25 +724,28 @@ def check_cni_config(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     }
     problems = []
     details: dict[str, Any] = {"entries": sorted(entries)}
-    mode = entries.pop(MULTUS_CONFIG, None)
+    mode = entries.pop(CILIUM_CONFIG, None)
     if mode is None:
-        problems.append(f"{CNI_DIR}/{MULTUS_CONFIG} is missing; containerd has no CNI config until Multus writes it")
+        problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is missing; containerd has no Cilium CNI config")
     elif not mode.startswith("-"):
-        problems.append(f"{CNI_DIR}/{MULTUS_CONFIG} is not a regular file (mode {mode})")
+        problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is not a regular file (mode {mode})")
     for name, entry_mode in sorted(entries.items()):
         if name == "whereabouts.d" and entry_mode.startswith("d"):
             continue
         problems.append(
-            f"unexpected {CNI_DIR}/{name}; only {MULTUS_CONFIG} and whereabouts.d belong there, "
-            "or containerd can start pods without Multus"
+            f"unexpected {CNI_DIR}/{name}; only {CILIUM_CONFIG} belongs in {CNI_DIR} under exclusive Cilium CNI"
         )
     if mode is not None and mode.startswith("-"):
-        config = json.loads(snapshot.get("talos-multus-conf"))
-        kind = config.get("type") if isinstance(config, dict) else None
-        details.update(multus_type=kind, cluster_network=config.get("clusterNetwork") if isinstance(config, dict) else None)
-        if kind != "multus-shim":
-            problems.append(f"{MULTUS_CONFIG} has type {kind!r}, expected multus-shim")
-    return Outcome(f"{CNI_DIR} holds only {MULTUS_CONFIG} (multus-shim) and whereabouts.d", problems, details)
+        config = json.loads(snapshot.get("talos-cilium-conf"))
+        cni_name = config.get("name") if isinstance(config, dict) else None
+        plugins = config.get("plugins") if isinstance(config, dict) else None
+        first_type = plugins[0].get("type") if isinstance(plugins, list) and plugins and isinstance(plugins[0], dict) else None
+        details.update(cni_name=cni_name, plugin_type=first_type)
+        if cni_name != "cilium":
+            problems.append(f"{CILIUM_CONFIG} has name {cni_name!r}, expected 'cilium'")
+        if first_type != "cilium-cni":
+            problems.append(f"{CILIUM_CONFIG} has primary plugin type {first_type!r}, expected 'cilium-cni'")
+    return Outcome(f"{CNI_DIR} holds {CILIUM_CONFIG} (cilium-cni)", problems, details)
 
 
 def check_cni_daemons(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
@@ -851,182 +767,6 @@ def check_cni_daemons(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     return Outcome(f"{names} Ready on {plan.node}", problems)
 
 
-def _storage_network(snapshot: Snapshot) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
-    attachment = snapshot.get("storage-network")
-    config = json.loads((attachment.get("spec") or {}).get("config") or "{}")
-    address_range = (config.get("ipam") or {}).get("range")
-    if not address_range:
-        raise ValueError(f"{STORAGE_NAMESPACE}/{STORAGE_NETWORK} has no IPAM range")
-    return ipaddress.ip_network(address_range, strict=False)
-
-
-def _in_network(address: str, network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
-    try:
-        return ipaddress.ip_address(address.split("/")[0]) in network
-    except ValueError:
-        return False
-
-
-def check_instance_managers(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
-    network = _storage_network(snapshot)
-    managers = {_meta(item).get("name"): item for item in snapshot.get("longhorn-instance-managers")}
-    pods = [
-        pod for pod in snapshot.get("pods")
-        if _meta(pod).get("namespace") == STORAGE_NAMESPACE
-        and (_meta(pod).get("labels") or {}).get("longhorn.io/component") == "instance-manager"
-    ]
-    problems, rows, storage_ips, broken = [], [], {}, set()
-    for pod in sorted(pods, key=lambda item: _meta(item).get("name") or ""):
-        name, node = _meta(pod).get("name"), (pod.get("spec") or {}).get("nodeName")
-        status = (managers.get(name) or {}).get("status") or {}
-        engines, replicas = len(status.get("instanceEngines") or {}), len(status.get("instanceReplicas") or {})
-        serving = f"{_plural(engines, 'engine')}, {_plural(replicas, 'replica')}"
-        if not pod_ready(pod):
-            problems.append(f"{name} on {node} is not Ready ({pod_state(pod)})")
-        statuses, error = network_statuses(pod)
-        attachment = next((entry for entry in statuses or [] if entry.get("interface") == STORAGE_INTERFACE), None)
-        if attachment is None:
-            broken.add(name)
-            reason = f"unreadable network-status ({error})" if error else f"no {STORAGE_INTERFACE}"
-            problems.append(
-                f"{name} on {node} has {reason}: Multus did not attach the storage network ({serving})"
-            )
-            continue
-        addresses = [address for address in attachment.get("ips") or [] if _in_network(address, network)]
-        if not addresses:
-            broken.add(name)
-            problems.append(f"{name} on {node} has {STORAGE_INTERFACE} {attachment.get('ips')} outside {network}")
-            continue
-        storage_ips[name] = addresses[0]
-        rows.append({"pod": name, "node": node, "storage_ip": addresses[0], "engines": engines, "replicas": replicas})
-    for node in plan.inventory:
-        if not any((pod.get("spec") or {}).get("nodeName") == node for pod in pods):
-            problems.append(f"no Longhorn instance manager pod on {node}")
-    mismatched: dict[str, set[str]] = defaultdict(set)
-    running = 0
-    for replica in snapshot.get("longhorn-replicas"):
-        status = replica.get("status") or {}
-        if status.get("currentState") != "running":
-            continue
-        running += 1
-        manager = status.get("instanceManagerName")
-        if manager in broken:
-            continue
-        if manager not in storage_ips:
-            problems.append(f"replica {_meta(replica).get('name')} runs on {manager}, which has no pod")
-        elif status.get("storageIP") != storage_ips[manager]:
-            mismatched[manager].add(str(status.get("storageIP")))
-    for manager, addresses in sorted(mismatched.items()):
-        problems.append(
-            f"running replicas on {manager} serve on {', '.join(sorted(addresses))}, "
-            f"not its storage IP {storage_ips[manager]}"
-        )
-    return Outcome(
-        f"{_plural(len(rows), 'instance manager')} on {len(plan.inventory)} nodes have {STORAGE_INTERFACE} in {network}; "
-        f"{_plural(running, 'running replica')} use their storage IPs",
-        problems,
-        {"storage_network": str(network), "instance_managers": rows},
-    )
-
-
-def check_multus_status(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
-    problems, checked = [], 0
-    for pod in _pods_on(snapshot, plan.node):
-        status = pod.get("status") or {}
-        if (
-            status.get("phase") != "Running"
-            or (pod.get("spec") or {}).get("hostNetwork")
-            or _meta(pod).get("deletionTimestamp")
-        ):
-            continue
-        checked += 1
-        sandbox = condition(pod, "PodReadyToStartContainers").get("lastTransitionTime") or status.get("startTime")
-        key = f"{_key(pod)} (sandbox since {sandbox or 'unknown'})"
-        statuses, error = network_statuses(pod)
-        if statuses is None:
-            problems.append(f"{key} has no network-status: it started without Multus")
-            continue
-        if error:
-            problems.append(f"{key} has unreadable network-status ({error})")
-            continue
-        default = next((entry for entry in statuses if entry.get("default")), None)
-        pod_ips = {entry.get("ip") for entry in status.get("podIPs") or []} | {status.get("podIP")}
-        if default is None:
-            problems.append(f"{key} network-status has no default network entry")
-        elif not pod_ips & set(default.get("ips") or []):
-            problems.append(
-                f"{key} network-status lists {default.get('ips')}, but the pod IP is {status.get('podIP')}: "
-                "its current sandbox started without Multus"
-            )
-        for network, interface in requested_networks(pod):
-            if not any(
-                entry.get("name") == network and (interface is None or entry.get("interface") == interface)
-                for entry in statuses
-            ):
-                problems.append(f"{key} requested {network} but Multus did not attach it")
-    return Outcome(f"{_plural(checked, 'pod-network pod')} on {plan.node} started through Multus", problems)
-
-
-def check_longhorn(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
-    problems = []
-    longhorn_nodes = {_meta(item).get("name"): item for item in snapshot.get("longhorn-nodes")}
-    for name in plan.inventory:
-        node = longhorn_nodes.get(name)
-        if node is None:
-            problems.append(f"Longhorn has no node {name}")
-            continue
-        for kind in ("Ready", "Schedulable"):
-            state = condition(node, kind)
-            if state.get("status") != "True":
-                problems.append(f"Longhorn node {name} is not {kind}: {state.get('reason') or state.get('status')}")
-    healthy, detached = 0, []
-    for volume in snapshot.get("longhorn-volumes"):
-        status = volume.get("status") or {}
-        claim = status.get("kubernetesStatus") or {}
-        label = _meta(volume).get("name")
-        if claim.get("pvcName"):
-            label = f"{label} ({claim.get('namespace')}/{claim.get('pvcName')})"
-        state, robustness = status.get("state"), status.get("robustness")
-        if state == "attached" and robustness == "healthy":
-            healthy += 1
-        elif state == "detached" and robustness in {"unknown", "healthy"}:
-            detached.append(label)
-        else:
-            problems.append(f"volume {label} is {state}/{robustness}")
-    return Outcome(
-        f"{healthy} attached volumes healthy, {len(detached)} detached; Longhorn nodes Ready and Schedulable",
-        problems,
-        {"detached": detached},
-    )
-
-
-def check_seaweedfs(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
-    series = snapshot.get("seaweedfs-gauge")
-    servers = [
-        pod for pod in snapshot.get("pods")
-        if _meta(pod).get("namespace") == STORAGE_NAMESPACE
-        and (_meta(pod).get("labels") or {}).get("app.kubernetes.io/instance") == "seaweedfs"
-        and (_meta(pod).get("labels") or {}).get("app.kubernetes.io/component") == "volume"
-    ]
-    problems = []
-    if not servers:
-        problems.append("no SeaweedFS volume server pods")
-    reporting = {sample.get("metric", {}).get("pod") for sample in series}
-    for pod in servers:
-        name = _meta(pod).get("name")
-        if not pod_ready(pod):
-            problems.append(f"{name} is not Ready ({pod_state(pod)})")
-        if name not in reporting:
-            problems.append(f"Prometheus has no read-only gauge from {name}, so it cannot show 0")
-    for sample in series:
-        metric = sample.get("metric") or {}
-        value = float((sample.get("value") or [0, "nan"])[1])
-        if not math.isfinite(value) or value > 0:
-            where = f" in collection {metric['collection']}" if metric.get("collection") else ""
-            problems.append(f"{metric.get('pod')} reports {value:g} {metric.get('type')} volumes{where}")
-    return Outcome(f"{_plural(len(servers), 'volume server')} report 0 read-only volumes", problems)
-
-
 def check_pods(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     problems, settling, tombstones, total = [], [], [], 0
     for pod in snapshot.get("pods"):
@@ -1035,8 +775,6 @@ def check_pods(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
         if status.get("phase") == "Succeeded" or pod_ready(pod):
             continue
         where = f"{_key(pod)} on {(pod.get('spec') or {}).get('nodeName') or 'no node'}"
-        # Failed pods are tombstones their controllers already replaced; the
-        # pod-gc CronJob deletes them (ADR 0014). Their replacements are checked.
         if status.get("phase") == "Failed":
             tombstones.append(where)
             continue
@@ -1049,7 +787,7 @@ def check_pods(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
             continue
         problems.append(f"{where} is {pod_state(pod)}")
     notes = [f"{len(settling)} settling"] if settling else []
-    notes += [f"{len(tombstones)} Failed left for pod-gc"] if tombstones else []
+    notes += [f"{len(tombstones)} Failed tombstones"] if tombstones else []
     return Outcome(
         f"{total - len(settling) - len(tombstones)} pods Running and Ready or Succeeded"
         + (f"; {', '.join(notes)}" if notes else ""),
@@ -1079,73 +817,9 @@ def check_flux(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     return Outcome(f"{ready} Flux objects Ready at their current generation", problems)
 
 
-def check_alerts(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
-    alerts = snapshot.get("alerts")
-    if not isinstance(alerts, list):
-        raise ValueError("Alertmanager did not return a list")
-    nodes = _nodes(snapshot)
-    by_address = {internal_ip(node): name for name, node in nodes.items()}
-    pod_nodes = {
-        (_meta(pod).get("namespace"), _meta(pod).get("name")): (pod.get("spec") or {}).get("nodeName")
-        for pod in snapshot.get("pods")
-    }
-
-    def node_of(labels: Mapping[str, str]) -> str | None:
-        if labels.get("node") in nodes:
-            return labels["node"]
-        host = re.sub(r":\d+$", "", labels.get("instance", ""))
-        if host in nodes or host in by_address:
-            return host if host in nodes else by_address[host]
-        return pod_nodes.get((labels.get("namespace"), labels.get("pod")))
-
-    problems, accepted, expected, muted = [], [], [], []
-    if not any((alert.get("labels") or {}).get("alertname") == "Watchdog" for alert in alerts):
-        problems.append("Watchdog is not active, so Prometheus is not delivering alerts and an empty list proves nothing")
-    for alert in alerts:
-        labels = alert.get("labels") or {}
-        name = labels.get("alertname")
-        if name in ALWAYS_ACTIVE_ALERTS:
-            continue
-        node = node_of(labels)
-        where = node or "/".join(filter(None, (labels.get("namespace"), labels.get("pod")))) or labels.get("instance") or "cluster"
-        entry = f"{name} ({labels.get('severity', 'none')}) on {where}"
-        if (alert.get("status") or {}).get("state") == "suppressed":
-            muted.append(entry)
-        elif name in plan.accepted_alerts:
-            accepted.append(entry)
-        elif name in REBOOT_ALERTS and node in plan.reboot_expected:
-            expected.append(entry)
-        else:
-            summary = " ".join(str((alert.get("annotations") or {}).get("summary") or "").split())[:160]
-            problems.append(entry + (f": {summary}" if summary else ""))
-    notes = [f"{label}: {len(values)}" for label, values in (
-        ("accepted", accepted), ("expected after reboot", expected), ("silenced or inhibited", muted)
-    ) if values]
-    return Outcome(
-        "no unexpected firing alerts" + (f" ({'; '.join(notes)})" if notes else ""),
-        problems,
-        {"accepted": accepted, "expected_after_reboot": expected, "silenced_or_inhibited": muted},
-    )
-
-
-def _longhorn_instance_manager_budget(budget: Mapping[str, Any]) -> bool:
-    labels = ((budget.get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
-    return _meta(budget).get("namespace") == STORAGE_NAMESPACE and labels.get("longhorn.io/component") == "instance-manager"
-
-
-def _cnpg_primary_owner(budget: Mapping[str, Any]) -> str | None:
-    labels = ((budget.get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
-    if labels.get("cnpg.io/instanceRole") != "primary":
-        return None
-    for owner in _meta(budget).get("ownerReferences") or []:
-        if owner.get("kind") == "Cluster" and str(owner.get("apiVersion", "")).startswith("postgresql.cnpg.io/"):
-            return owner.get("name")
-    return None
-
-
 def check_disruption_budgets(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     budgets, pods = snapshot.get("pdbs"), snapshot.get("pods")
-    problems, gating, released = [], [], []
+    problems, gating = [], []
     for budget in budgets:
         key, spec, status = _key(budget), budget.get("spec") or {}, budget.get("status") or {}
         if (status.get("observedGeneration") or 0) < (_meta(budget).get("generation") or 0):
@@ -1169,27 +843,13 @@ def check_disruption_budgets(plan: Plan, snapshot: Snapshot, now: datetime) -> O
         allowed = status.get("disruptionsAllowed", 0)
         if allowed >= 1:
             gating.append(f"{key} allows {allowed} for {', '.join(covered)}")
-        elif _longhorn_instance_manager_budget(budget):
-            released.append(f"{key}: Longhorn releases it after cordon while every volume has a healthy replica elsewhere")
-        elif (owner := _cnpg_primary_owner(budget)) is not None:
-            clusters = {_key(item): item for item in snapshot.get("cnpg-clusters")}
-            cluster = clusters.get(f"{_meta(budget).get('namespace')}/{owner}") or {}
-            instances = (cluster.get("spec") or {}).get("instances") or 0
-            ready = (cluster.get("status") or {}).get("readyInstances") or 0
-            if instances >= 2 and ready == instances:
-                released.append(f"{key}: CloudNativePG switches {', '.join(covered)} to a ready standby after cordon")
-            else:
-                problems.append(
-                    f"{key} protects primary {', '.join(covered)} on {plan.node}, but cluster {owner} has "
-                    f"{ready}/{instances} instances ready, so no standby can take over"
-                )
         else:
             problems.append(f"{key} allows 0 disruptions and covers {', '.join(covered)} on {plan.node}; the drain would block")
     if plan.phase == "pre":
-        summary = f"{_plural(len(gating), 'budget')} on {plan.node} allow the drain; {len(released)} released by their controllers"
+        summary = f"{_plural(len(gating), 'budget')} on {plan.node} allow the drain"
     else:
         summary = f"{_plural(len(budgets), 'budget')} at or above their healthy minimum"
-    return Outcome(summary, problems, {"allows_drain": gating, "released_by_controller": released})
+    return Outcome(summary, problems, {"allows_drain": gating})
 
 
 @dataclass(frozen=True)
@@ -1209,34 +869,22 @@ CHECKS = (
     ),
     CheckSpec("talos-services", "Talos services", ("talos-services", "talos-machinestatus"), check_talos_services),
     CheckSpec("control-plane", "Control-plane pods", ("pods",), check_control_plane),
-    CheckSpec("cni-config", "CNI config", ("talos-cni-dir", "talos-multus-conf"), check_cni_config),
+    CheckSpec("cni-config", "CNI config", ("talos-cni-dir", "talos-cilium-conf"), check_cni_config),
     CheckSpec("cni-daemons", "CNI daemons", ("pods",), check_cni_daemons),
-    CheckSpec(
-        "instance-managers",
-        "Longhorn instance managers",
-        ("pods", "longhorn-replicas", "longhorn-instance-managers", "storage-network"),
-        check_instance_managers,
-    ),
-    CheckSpec("multus-status", "Multus network-status", ("pods",), check_multus_status),
-    CheckSpec("longhorn", "Longhorn volumes", ("longhorn-volumes", "longhorn-nodes"), check_longhorn),
-    CheckSpec("seaweedfs", "SeaweedFS read-only volumes", ("seaweedfs-gauge", "pods"), check_seaweedfs),
     CheckSpec("pods", "Pod health", ("pods",), check_pods),
     CheckSpec("flux", "Flux", ("flux",), check_flux),
-    CheckSpec("alerts", "Firing alerts", ("alerts", "pods", "nodes"), check_alerts),
-    CheckSpec("disruption-budgets", "Disruption budgets", ("pdbs", "pods", "cnpg-clusters"), check_disruption_budgets),
+    CheckSpec("disruption-budgets", "Disruption budgets", ("pdbs", "pods"), check_disruption_budgets),
 )
 
 NODE_CHECKS = (
     "identity", "nodes", "versions", "etcd", "talos-services", "control-plane",
-    "cni-config", "cni-daemons", "instance-managers",
+    "cni-config", "cni-daemons",
 )
-CLUSTER_CHECKS = ("longhorn", "seaweedfs", "pods", "flux", "alerts", "disruption-budgets")
-# Pods that bypassed Multus before the node's last boot are recreated by the
-# drain and reboot, so multus-status gates only the boot that just happened.
+CLUSTER_CHECKS = ("pods", "flux", "disruption-budgets")
 PHASE_CHECKS = {
     "pre": NODE_CHECKS + CLUSTER_CHECKS,
-    "return": NODE_CHECKS + ("multus-status",),
-    "post": NODE_CHECKS + ("multus-status",) + CLUSTER_CHECKS,
+    "return": NODE_CHECKS,
+    "post": NODE_CHECKS + CLUSTER_CHECKS,
 }
 
 
