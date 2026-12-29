@@ -22,19 +22,24 @@ Stop when: the first red layer is explained or every layer is green enough for t
 4. Platform: read `references/layer-5-platform.md`.
 5. Apps: read `references/layer-6-apps.md`.
 6. Silent killers: read `references/silent-killers.md` when symptoms look clean but behavior is wrong.
-   Supporting procedures: `references/harbor-continuity.md` (Harbor during node maintenance), `references/critical-resource-contracts.md` (resource reservations), `references/internal-service-boundaries.md` (staged Harbor PostgreSQL policy), `references/cluster-rebuildability.md` (offline rebuild audit and tabletop), and `references/cooling-wal-followup.md` (open cooling fault evidence).
+   Supporting procedure: `references/cluster-rebuildability.md` (offline rebuild dependency order and tabletop).
+
+## Baseline Shape
+
+Under ADR 0046, Anton runs a minimal 3-node Talos control-plane baseline (11 namespaces, 0 PVCs): Cilium exclusive CNI, CoreDNS, Spegel, Reloader, metrics-server, idle-mitigations, Flux (`deploy` branch plus `flux-system/auxiliary`), cert-manager, External Secrets Operator (`onepassword-connect` 1Password SDK), Envoy Gateway (`envoy-internal` and `envoy-external`, scoped to `${SECRET_DOMAIN}`), Cloudflare Tunnel + ExternalDNS (DNSEndpoint CRD-only), `k8s-gateway`, Tailscale Operator, and `observability/prometheus-operator-crds`.
 
 ## Read-Only Checks
 
 ```sh
-kubectl get nodes -o wide
-kubectl get pods -A
+mise exec -- kubectl get nodes -o wide
+mise exec -- kubectl get pods -A
 mise exec -- flux get sources git -A
 mise exec -- flux get ks -A
 mise exec -- flux get hr -A
-kubectl -n cert-manager get pods
-kubectl -n external-secrets get pods
-kubectl -n network get pods,httproute,gateway
+mise exec -- kubectl -n cert-manager get pods
+mise exec -- kubectl -n external-secrets get pods
+mise exec -- kubectl -n network get pods,httproute,gateway
+mise exec -- kubectl -n tailscale get pods
 ```
 
 ## Output Shape

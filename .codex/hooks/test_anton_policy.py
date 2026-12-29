@@ -57,7 +57,7 @@ class AntonPolicyTests(unittest.TestCase):
     def test_cluster_mutation_fails_closed_without_expected_context(self) -> None:
         result = run_hook(
             "pre",
-            self.bash("kubectl -n observability port-forward svc/loki 3100:3100"),
+            self.bash("kubectl -n network port-forward svc/envoy-internal 8443:443"),
             env={"ANTON_KUBE_CONTEXT": "definitely-not-the-current-context"},
         )
         self.assertEqual(result.returncode, 2)

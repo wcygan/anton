@@ -40,22 +40,18 @@ Read the matching `.agents/skills/<name>/SKILL.md` before following that branch:
 | Broad cluster health or an unclear symptom | `anton-cluster-health`; start with `talos-inspect` for node, etcd, disk, route, or interface symptoms |
 | Stuck Flux source, Kustomization, HelmRelease, SOPS, postBuild, or dependency | `debug-flux-reconciliation` |
 | Whether a push to main deployed, or whether the Deploy Gate, `deploy` branch, or pre-push hook works | `verify-deploy-gate` |
-| Health glance, metrics, alerts, or dashboards through the `grafana` MCP server | `observe-with-grafana` |
-| Incident logs, LogQL, missing logs, or the OTel-to-Loki path | `query-kubernetes-logs` |
+| Renovate PR triage, chart/version drift, or API deprecations | `anton-upgrade-audit` |
 | Repository security scans, finding validation, or scanner configuration | `codex-security` |
-| Retired learning workloads | Read `docs/docs/records/lakehouse-retirement.md`; re-adoption needs a new decision |
-| Flux manifest authoring or review | `anton-repo-conventions` plus the task-specific app, exposure, storage, database, or observability skill |
-| Node replacement, upgrades, credential rotation, restore, or storage-node work | The matching high-risk skill; retain all of its preconditions, approval gates, and rollback checks |
+| Evaluating a new component or re-adopting a retired stack | `cluster-intake` and `adr`; see `docs/docs/decisions/0046-reset-to-minimal-cluster-baseline.md` and `docs/docs/records/lakehouse-retirement.md` |
+| Flux manifest authoring or review | `anton-repo-conventions` plus `add-flux-app` or `expose-service` |
+| Node replacement, upgrades, or credential rotation | `add-or-replace-node`, `upgrade-talos-or-k8s`, or `rotate-credential`; retain all preconditions, approval gates, and rollback checks |
 
 Read the instruction file for every area the task touches:
 
 | Area | Read |
 |---|---|
 | Flux apps | [kubernetes/apps/AGENTS.md](kubernetes/apps/AGENTS.md) |
-| Network, gateways, Multus, storage VXLAN | [kubernetes/apps/network/AGENTS.md](kubernetes/apps/network/AGENTS.md) |
-| Longhorn and SeaweedFS | [kubernetes/apps/storage/AGENTS.md](kubernetes/apps/storage/AGENTS.md) |
-| CNPG and Dragonfly operators | [kubernetes/apps/databases/AGENTS.md](kubernetes/apps/databases/AGENTS.md) |
-| Harbor registry | [kubernetes/apps/registries/AGENTS.md](kubernetes/apps/registries/AGENTS.md) |
+| Network, gateways, DNS, and Cloudflare Tunnel | [kubernetes/apps/network/AGENTS.md](kubernetes/apps/network/AGENTS.md) |
 | Talos config and patches | [talos/AGENTS.md](talos/AGENTS.md) |
 | Bootstrap Helmfile | [bootstrap/AGENTS.md](bootstrap/AGENTS.md) |
 | Shared scripts | [scripts/AGENTS.md](scripts/AGENTS.md) |
@@ -136,7 +132,7 @@ index with `mise exec -- task qmd:bootstrap`.
 2. Edit the committed source of truth directly while preserving unrelated dirty work; finish when the diff contains only the requested change.
 3. For Talos source edits, run `mise exec -- task talos:generate-config`; finish when generated configs reflect the intended source change.
 4. For SOPS files, verify encryption with `sops filestatus`; finish only when every touched payload reports encrypted.
-5. Run the narrowest validation that proves the edited surface: YAML parse, skill or hook fixture, Docusaurus check, generated-config check, or read-only Flux/Talos status. Run `mise exec -- task contracts:validate` when changing Flux application policy, Kubernetes logging semantics, SeaweedFS bucket provisioning, cluster target/preflight behavior, or shared agent safety policy.
+5. Run the narrowest validation that proves the edited surface: YAML parse, skill or hook fixture, Docusaurus check, generated-config check, or read-only Flux/Talos status. Run `mise exec -- task contracts:validate` when changing Flux application or postBuild policy, ExternalSecret contracts, documentation/privacy contracts, cluster target/preflight behavior, or shared agent safety policy.
 6. Summarize changed files, validation evidence, residual risks, and any operator-only follow-up. Do not reconcile or apply merely because repository validation passed.
 7. A push to `main` reaches the cluster only after the Deploy Gate promotes it to `deploy`; check with `mise exec -- task deploy:status`. Never push `deploy`: the break-glass path in `docs/docs/guides/deploys.md` belongs to the operator.
 

@@ -9,7 +9,7 @@ Read-only decision gate for "should this component join the anton cluster?" Walk
 
 ## Why this skill exists
 
-Anton has paid real tuition on loose intake — Rook-Ceph, the full LGTM observability stack, CloudNativePG, Dragonfly, TiDB, Scylla, Redpanda, and Harbor were all installed and later removed. But not every removal was a mistake. Some of those components (TiDB, Scylla, Redpanda) were honest learning experiments that served their purpose: tried it, learned it, moved on. Anton is partly a learning cluster, and "things that don't scale" are explicitly welcome when that's the point.
+Anton has paid real tuition on loose intake across multiple cycles — Rook-Ceph, TiDB, Scylla, Redpanda, the Lakehouse/Airflow/Spark/Trino/Temporal stack ([ADR 0040](../../../docs/docs/decisions/0040-retire-lakehouse-and-temporal.md)), and the broader self-hosted platform reset in [ADR 0046](../../../docs/docs/decisions/0046-reset-to-minimal-cluster-baseline.md) (Longhorn, SeaweedFS, Harbor, CloudNativePG, Dragonfly, kube-prometheus-stack/Loki/OTel/ClickStack/ntfy, Multus/Whereabouts/storage-vxlan, Kyverno, and Flux Image Automation) were all installed and later retired. Not every removal was a mistake: some components were honest learning experiments that served their purpose, and others outlived their stateful consumers. Anton is partly a learning cluster, and "things that don't scale" are explicitly welcome when that's the point.
 
 This skill is a gate, not a wall. It catches the *wrong* kind of intake — completionism dressed up as need, speculative production patterns, and adds that will quietly accrete into maintenance debt — while making space for honest learning intake with a declared timebox and an exit plan.
 
@@ -72,23 +72,23 @@ Intent is the axis that decides which rubric applies:
 - **Honest learning** → contained-learning rubric (gates 1, 2, 3, 4, 5 only; skip sustainability gating; require a timebox and exit plan)
 - **Completionism-as-need** → reject, cite pattern #10 in [known-bad-patterns](references/known-bad-patterns.md)
 
-### Step 2 — Check the removal graveyard (now in `docs/docs/decisions/`)
+### Step 2 — Check the removal history (in `docs/docs/decisions/`)
 
-Before anything else, check if this component or its category is already in anton's removal history. The removal graveyard has been migrated into the ADR system:
+Before anything else, check if this component or its category is already in Anton's removal history. Prior removals live in `docs/docs/decisions/` as both `status: Reverted` ADRs and `status: Accepted` retirement ADRs (notably [ADR 0040](../../../docs/docs/decisions/0040-retire-lakehouse-and-temporal.md) and [ADR 0046](../../../docs/docs/decisions/0046-reset-to-minimal-cluster-baseline.md)):
 
 ```sh
-git log --oneline --all --grep='remove\|rip\|drop\|abandon\|descope' -i | head -50
+git log --oneline --all --grep='remove\|rip\|drop\|abandon\|descope\|retire' -i | head -50
 ```
 
-Then query the ADR index for prior `Reverted` decisions:
+Then query the ADR index for prior removals:
 
 - `Glob('docs/docs/decisions/0[0-9][0-9][0-9]-*.md')` — list all ADRs
-- For each, read the frontmatter and filter for `status: Reverted`
-- Surface any whose `affects:` matches the candidate's category, *or* whose title clearly references the same component
-- Read each matched ADR's "Re-adoption guidance" section — that holds the conditions under which a re-attempt would be valid
-- Read `references/re-adoption-rubric.md` for the policy on which categories require an explicit intent declaration before re-adopting
+- Filter for `status: Reverted` **and** accepted retirement decisions (`0040-retire-lakehouse-and-temporal.md`, `0046-reset-to-minimal-cluster-baseline.md`, or later retirements)
+- Surface any whose `affects:` matches the candidate's category, *or* whose title/body clearly references the same component
+- Read each matched ADR's "Re-adoption guidance" or "Decision / Consequences" section — that holds the conditions under which a re-attempt is valid
+- Read `references/re-adoption-rubric.md` for current post-ADR-0046 re-adoption policy
 
-If the candidate or its category matches a `Reverted` ADR, demand an explicit delta from the user (concrete-need reframing) **or** an explicit learning-intake declaration with timebox + exit plan (learning-intake reframing). The matched ADR's Re-adoption guidance section spells out the acceptable forms. If neither path applies, reject under the matched ADR's lesson.
+If the candidate or its category matches a prior removal or ADR 0040 / ADR 0046 retirement, require an explicit concrete-need delta (naming the active consumer that justifies it now) **or** an explicit learning-intake declaration with timebox + exit plan. If neither path applies, reject under the matched ADR's lesson.
 
 ### Step 3 — Run the hard vetoes (any red = reject, no override)
 
@@ -99,7 +99,7 @@ Under **learning intent**, only gates 1–5 are evaluated (the containment gates
 1. **License & exit cost** — permissive OSS; uninstall is `flux suspend` + `kubectl delete ns` without orphaned finalizers or CRDs you still need. *(Applies to all intents.)*
 2. **Blast radius** — failure degrades *only* the component's own app, not CNI/DNS/storage/auth/ingress. *(Applies to all intents.)*
 3. **Reversibility** — removable in <30 min with no data-migration ritual. *(Applies to all intents.)*
-4. **Integration fit** — speaks Gateway API + ESO + Prometheus + SOPS. No parallel ingress / secret / cert / monitoring stack. *(Applies to all intents — a learning experiment that forks the secrets story is still a mess.)*
+4. **Integration fit** — speaks Gateway API + ESO + SOPS (and exposes `/metrics` cleanly if observability is ever re-adopted). No parallel ingress / secret / cert / CNI stack. *(Applies to all intents — a learning experiment that forks the secrets story is still a mess.)*
 5. **Secrets model** — pulls from 1Password via ESO. No hardcoded admin passwords. No sealed-secrets or its-own-secret-CRD. *(Applies to all intents.)*
 6. **Tested restore runbook (stateful, concrete-need only)** — written *before* install. Untested backups are folklore. Under learning intent, a stateful component is allowed without a restore runbook **if and only if** the user explicitly acknowledges the data is throwaway — see the contained-learning variant.
 7. **Honest intent (concrete-need only)** — the user's "I need this because right now I cannot ___" sentence resolves to a real present-day problem, not completionism in disguise. Under learning intent, this gate is replaced by the timebox + exit-plan check.

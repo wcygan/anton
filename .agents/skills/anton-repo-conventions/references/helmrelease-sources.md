@@ -45,31 +45,31 @@ The `layerSelector` line is required so Flux extracts the Helm chart layer from 
 
 ## Pattern B — HelmRepository
 
-Use for charts on a classic Helm repository without an OCI mirror. Examples in this repo: harbor, cloudnative-pg.
+Use for charts on a classic HTTP Helm repository without an OCI mirror. All active baseline charts in Anton currently use `OCIRepository`; use `HelmRepository` only when an adopted upstream chart does not publish an OCI artifact.
 
 ```yaml
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
-  name: harbor
+  name: my-chart
 spec:
   interval: 15m
-  url: https://helm.goharbor.io
+  url: https://charts.example.com
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: harbor
+  name: my-chart
 spec:
   interval: 1h
   chart:
     spec:
-      chart: harbor
-      version: 1.18.0
+      chart: my-chart
+      version: 1.2.3
       sourceRef:
         kind: HelmRepository
-        name: harbor
+        name: my-chart
   values:
     # …chart values…
 ```

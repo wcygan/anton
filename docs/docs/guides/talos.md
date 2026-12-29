@@ -45,47 +45,48 @@ Start with node readiness and etcd membership. Then look for the earliest releva
 
 ## Fan telemetry
 
-Physical fan readings come from the host's Nuvoton `nct6775` driver through
-node-exporter's hwmon collector. The Talos source requests this module in
-`talos/patches/global/machine-kernel.yaml`. A successful hwmon scrape does not
-prove that the fan device exists: other temperature sensors can still be scraped
-when the Nuvoton driver is missing.
+Physical fan readings come from the host's Nuvoton `nct6775` kernel module,
+which `talos/patches/global/machine-kernel.yaml` requests on every node.
 
-Talos 1.14 changed this driver from built-in to a module. Anton's earlier module
-list did not request it, so the upgrade removed the fan device from sysfs.
-The [upstream change](https://github.com/siderolabs/pkgs/commit/c5a168538eac21a4b4cfab4cd2c08eb8fdcd05af)
-explains why an explicit module declaration is now needed.
+Talos 1.14 changed this driver from built-in to a loadable module. Anton's
+earlier module list did not request it, so the upgrade removed the fan device
+from sysfs. The
+[upstream change](https://github.com/siderolabs/pkgs/commit/c5a168538eac21a4b4cfab4cd2c08eb8fdcd05af)
+explains why an explicit module declaration is required.
 
-`NodePhysicalFanTelemetryMissing` warns after a reachable node-exporter has lacked
-either expected `fan1` or `fan2` reading for ten minutes. The warning is explicitly
-routed to ntfy. Unreachable exporters are covered by `TargetDown` instead.
-`NodePhysicalFanStoppedOrUnstable` remains a separate critical alert for repeated
-zero-RPM readings. The fan graph preserves zero values; absent data means unknown
-health, not a stopped or healthy fan.
+In-cluster fan scraping (`node-exporter`), Grafana dashboards, and ntfy-routed
+fan alerts were retired with `kube-prometheus-stack` in
+[ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). For the
+historical cooling investigation, see
+[Reboot and thermal investigation](../records/reboot-and-thermal-investigation.md).
 
-After resolving the node through `scripts/cluster-targets.py`, inspect its
-`kernelmodulespecs`, `/proc/modules`, and `/sys/class/hwmon/*/name` using read-only
-Talos commands. If `nct6775` is requested but not loaded, inspect the module status
-and bounded kernel logs before changing anything. If the host exposes fan inputs,
-check node-exporter's hwmon collector, mounts, and scrape filters next.
-
-Collect the two fan channels and package-throttle counters over a bounded window:
+To inspect fan hardware directly on a node, resolve the target with
+`mise exec -- task talos:targets` and run read-only `talosctl` checks:
 
 ```sh
-mise exec -- python3 scripts/collect-cooling-wal-evidence.py --window 24
+mise exec -- talosctl -n <node> get kernelmodulespecs
+mise exec -- talosctl -n <node> read /proc/modules
+mise exec -- talosctl -n <node> list /sys/class/hwmon
+mise exec -- talosctl -n <node> dmesg
 ```
 
-Linux's `node_cpu_package_throttles_total` reports thermal-status transitions, not
-CFS throttling or PL1/PL2 power-limit events. Compare per-core counts and sysfs
-thermal-duration counters; a short thermal excursion can occur between temperature
-scrapes. Correlation with package power alone does not identify its cause. See the
+Inspect `/sys/class/hwmon/hwmon*/name` and the matching `fan1_input` /
+`fan2_input` files with `mise exec -- talosctl -n <node> read <path>`. Seeing
+other `hwmon` entries does not prove the fan device is present, because CPU and
+NVMe temperature sensors still appear when `nct6775` is missing. If `nct6775` is
+requested but not loaded, inspect the module status and bounded `dmesg` logs
+before changing anything.
+
+Linux's sysfs package thermal-throttle counters report thermal-status
+transitions, not CFS throttling or PL1/PL2 power-limit events. Compare per-core
+counts and sysfs thermal-duration counters; a short thermal excursion can occur
+between point-in-time reads. See the
 [Linux thermal reporting reference](https://www.kernel.org/doc/html/next/admin-guide/thermal/intel_thermal_throttle.html).
 
-Restoring the driver restores visibility; it does not repair a physical fan or
-prove cooling is adequate. Module loading, node maintenance, and physical work
-need the separate approval described below. Verify both channels after an approved
-apply and across the next planned reboot, then retain a full observation window
-before closing a cooling investigation.
+Loading the driver restores sysfs visibility; it does not repair a physical fan
+or prove cooling is adequate. Module changes, node maintenance, and physical
+work need the separate approval described below. Verify both fan channels after
+an approved apply and across the next planned reboot.
 
 ## Shutdown order
 
@@ -110,48 +111,42 @@ Every node runs an etcd member, and each node's API server talks only to its loc
 
 ### etcd metrics
 
-Each member serves plain-HTTP `/metrics` and `/health` on port 2381, set by `listen-metrics-urls` in the controller patch. kube-prometheus-stack scrapes the node addresses in `kubeEtcd.endpoints` as job `kube-etcd`, sends them no credentials, and provides Grafana's etcd dashboard. Keep those endpoints equal to the control-plane nodes in `talconfig.yaml`; `scripts/tests/test_etcd_monitoring.py` fails when they differ.
+Each member serves plain-HTTP `/metrics` and `/health` on port 2381, set by `listen-metrics-urls` in `talos/patches/controller/cluster.yaml` (`EtcdMemberConfig`). The listener binds every host interface and has no authentication. It serves metrics and health checks, never keys or values.
 
-The listener binds every host interface and has no authentication. It serves metrics and health checks, never keys or values.
+Automated Prometheus scraping, Grafana's etcd dashboard, and the Prometheus etcd alert rules were retired with `kube-prometheus-stack` in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). Inspect etcd health directly through `talosctl` rather than an in-cluster monitoring stack.
 
 Changing etcd's `extraArgs` does not restart etcd. Talos applies the new configuration at once, but the etcd service reads its arguments only when it starts, and Talos cannot restart etcd through its API. The change takes effect at each node's next reboot or upgrade.
 
-### etcd alerts
+### Direct etcd health checks
 
-The rules live in `kubernetes/apps/observability/kube-prometheus-stack/app/prometheusrule-etcd.yaml`. `scripts/verify-etcd-alerts.py` replays them against three synthetic members with promtool. Healthy members have one leader, WAL fsync and backend commit p99 near 10–20 ms, and a database far below the 2 GiB quota.
-
-| Alert | Severity | Fires when | First response |
-| --- | --- | --- | --- |
-| `EtcdNoLeader` | critical | A member has had no leader for 1 minute | Read members and leader with `talosctl etcd status`. For one member, check that node's network and etcd logs. If two members have no leader, quorum is lost: reboot or reset nothing, and plan recovery from Talos's etcd disaster-recovery guide with the operator. |
-| `EtcdMembersDown` | warning | Scrapes of a member fail in every 5-minute window for 15 minutes | Check the node and `talosctl service etcd`. Hold all other node maintenance until the member is back. |
-| `EtcdFrequentLeaderChanges` | warning | Four or more elections in 15 minutes | Check the latency alerts, recent reboots, and etcd logs for slow `fdatasync` or missed heartbeats. |
-| `EtcdHighFsyncDurations` | warning | WAL fsync p99 above 500 ms for 10 minutes | Look for contention or errors on that node's system disk. |
-| `EtcdHighCommitDurations` | warning | Backend commit p99 above 250 ms for 10 minutes | Look for contention or errors on that node's system disk. |
-| `EtcdDatabaseNearQuota` | warning above 50%, critical above 80% | The physical database nears its quota | Compare DB size with size in use in `talosctl etcd status`. If most is free, defragment; if most is in use, find the writer. At 100% etcd raises `NOSPACE` and rejects writes. |
-| `EtcdDatabaseGrowingFast` | warning | Growth over 4 hours would reach the quota within 4 hours | Find the controller or workload writing in a loop. Defragmenting only buys time. |
-| `EtcdDatabaseFragmented` | info, never pages | Free pages exceed a quarter of the quota for 1 hour | Plan a defragmentation. |
-| `EtcdMetricsUnavailable` | warning | Fewer etcd scrape targets than control-plane nodes for 15 minutes | Compare `kubeEtcd.endpoints` with the nodes, and check the `kube-etcd` target in Prometheus. |
-
-Start every investigation read-only:
+Start every etcd investigation read-only:
 
 ```sh
 mise exec -- talosctl etcd status
+mise exec -- talosctl etcd members
 mise exec -- talosctl etcd alarm list
 mise exec -- talosctl logs etcd
 ```
 
-`SilentRebootPrecursor` also reads etcd's failed-proposal counter, so it depends on this scrape too.
+Healthy members report one leader, matching raft indexes, no active alarms, and a physical database size far below the 2 GiB quota.
+
+| Observation | First response |
+| --- | --- |
+| A member has no leader | Check `mise exec -- talosctl etcd status`, that node's network, and `mise exec -- talosctl logs etcd`. If two members have no leader, quorum is lost: reboot or reset nothing, and plan recovery from Talos's etcd disaster-recovery guide with the operator. |
+| A member is unreachable or stopped | Check the node and `mise exec -- talosctl -n <node> service etcd`. Hold all other node maintenance until the member is back. |
+| Frequent leader changes or slow `fdatasync` / commit warnings in etcd logs | Check recent reboots and look for contention or errors on that node's system disk. |
+| Physical DB size nearing the 2 GiB quota or `NOSPACE` alarm | Compare DB size with DB size in use in `mise exec -- talosctl etcd status`. If most is free, plan a defragmentation; if most is in use, find the controller or workload writing in a loop. At 100% etcd raises `NOSPACE` and rejects writes. |
 
 ### Defragmentation
 
 etcd reuses free pages, so fragmentation alone does not grow the database, and defragmenting does not change what etcd stores. It only gives back quota and disk space, and the database grows back toward its working size afterwards. While it runs, the member blocks reads and writes, which pauses that node's API server for a few seconds.
 
-Defragment when `EtcdDatabaseFragmented` fires, when `EtcdDatabaseNearQuota` fires and most of the database is free, or after a `NOSPACE` alarm. Do not schedule it. Defragmenting is a live change and needs operator approval:
+Defragment when `mise exec -- talosctl etcd status` shows the physical DB size approaching the 2 GiB quota with most of it free (DB size far larger than size in use), or after a `NOSPACE` alarm. Do not schedule it. Defragmenting is a live change and needs operator approval:
 
-1. Confirm three healthy members and one leader with `talosctl etcd status`, no alarm in `talosctl etcd alarm list`, no other etcd alert except the one that prompted this, and no other node maintenance in progress. Note which member leads.
+1. Confirm three healthy members and one leader with `mise exec -- talosctl etcd status`, no unexpected alarm in `mise exec -- talosctl etcd alarm list`, and no other node maintenance in progress. Note which member leads.
 2. Defragment one follower with `mise exec -- talosctl -n <node> etcd defrag`. Name exactly one node: `talosctl` runs the command on every node you list at the same time.
-3. Before the next member, check `talosctl etcd status` again: three members, one leader, matching raft indexes, no errors, and the defragmented member's DB size close to its size in use. The Kubernetes API must answer, and no new etcd alert may fire. Stop at the first failure.
+3. Before the next member, check `mise exec -- talosctl etcd status` again: three members, one leader, matching raft indexes, no errors, and the defragmented member's DB size close to its size in use. The Kubernetes API must answer, and `mise exec -- talosctl etcd alarm list` must show no new alarm. Stop at the first failure.
 4. Repeat for the other follower, then defragment the leader last.
-5. If etcd had raised `NOSPACE`, clear it with `talosctl etcd alarm disarm` once every member is below its quota.
+5. If etcd had raised `NOSPACE`, clear it with `mise exec -- talosctl etcd alarm disarm` once every member is below its quota.
 
 Defragmentation rewrites the same data, so there is nothing to roll back. If a member does not return healthy, stop and treat it as a member failure. Never defragment a member while another is unhealthy.

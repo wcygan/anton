@@ -38,7 +38,7 @@ flowchart TB
   External -->|HTTPRoute| App
 ```
 
-LAN clients resolve route hostnames through split-horizon DNS, which answers with the internal gateway. Only routes attached to the external gateway are published through the tunnel.
+LAN clients resolve route hostnames through split-horizon DNS, which answers with the internal gateway. Only routes attached to the external gateway on the primary domain are published through the tunnel.
 
 ## Connect and verify
 

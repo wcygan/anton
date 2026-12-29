@@ -18,15 +18,15 @@ Upstream docs (WebFetch when in doubt — shapes have evolved):
 Use the `expose-service` skill's gateway-choice matrix. Short version:
 
 - **LAN only, no remote access needed** → `envoy-internal` (no Tailscale).
-- **LAN + off-LAN HTTP admin UI** → `envoy-internal` HTTPRoute **plus** a Tailscale `Ingress` on the same workload (Recipe A below). LAN clients get split-horizon DNS via `k8s-gateway`; remote clients get `<slug>.<tailnet>.ts.net` with a browser-trusted cert.
+- **LAN + off-LAN HTTP admin UI** → `envoy-internal` HTTPRoute **plus** a Tailscale `Ingress` on the same workload (Recipe A below). LAN clients get split-horizon DNS via `k8s-gateway`; remote clients get `<slug>.<tailnet-name>.ts.net` with a browser-trusted cert.
 - **Off-LAN raw TCP or non-HTTP** → Service annotation (Recipe B). No TLS is terminated on the proxy; clients reach whatever the backend serves on its port.
-- **Genuinely public (audience that cannot be required to join the tailnet)** → `envoy-external` + Cloudflare tunnel. Reserved for public-facing workloads only (echo smoke test, webhook receivers, demo pages).
+- **Genuinely public (audience that cannot be required to join the tailnet)** → `envoy-external` + Cloudflare tunnel on `${SECRET_DOMAIN}`. Reserved for explicitly approved public-facing workloads only (e.g. webhook receivers or public apps that belong in-cluster).
 
 Do **not** use `envoy-external` for admin UIs just to make them remotely reachable — that's what Tailscale is for.
 
 ## Recipe A — Ingress (HTTP admin UIs, browser-trusted HTTPS)
 
-This is the supported path for any HTTP workload consumed in a browser. The operator provisions a Let's Encrypt cert via MagicDNS and terminates TLS on the proxy, so `https://<slug>.<tailnet>.ts.net` is trusted natively.
+This is the supported path for any HTTP workload consumed in a browser. The operator provisions a Let's Encrypt cert via MagicDNS and terminates TLS on the proxy, so `https://<slug>.<tailnet-name>.ts.net` is trusted natively.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -46,16 +46,17 @@ spec:
         number: <port>
 ```
 
-Most charts also expose ingress via `ingress.*` values — prefer the chart knob over a standalone file when the chart supports it. Example values for `kube-prometheus-stack`:
+Most charts also expose ingress via `ingress.*` values — prefer the chart knob over a standalone file when the chart supports it. Example chart values:
 
 ```yaml
-grafana:
-  ingress:
-    enabled: true
-    ingressClassName: tailscale
-    hosts: [grafana]
-    tls:
-      - hosts: [grafana]
+ingress:
+  enabled: true
+  ingressClassName: tailscale
+  hosts:
+    - host: <slug>
+  tls:
+    - hosts:
+        - <slug>
 ```
 
 > ⚠️ **MTU caveat (ADR 0012 amendment 2026-04-17).** In Cilium kube-proxy-replacement mode Cilium auto-detects every interface matching its default device pattern, including `tailscale0`, and propagates the tailnet interface's 1280 MTU to the rest of the datapath — which craters throughput for anything traversing Cilium to or from the Tailscale proxy ([tailscale/tailscale#12393](https://github.com/tailscale/tailscale/issues/12393), [Tailscale operator × Cilium docs](https://tailscale.com/docs/features/kubernetes-operator#cilium-in-kube-proxy-replacement-mode)). Anton fixes this with a one-line Cilium values change: `devices: enp+` so only physical NICs are auto-detected. If you change the Cilium `devices:` pattern in the future, verify `cilium-dbg status --all-addresses` on each node shows only physical NICs (no `tailscale0`) before relying on tailnet throughput. LAN access through `envoy-internal` is unaffected either way.
@@ -71,13 +72,13 @@ metadata:
     tailscale.com/hostname: <slug>         # optional — MagicDNS short name; defaults to the Service name if unset
 ```
 
-The operator watches for these, provisions a tailnet-joined proxy (its own StatefulSet + Service), and forwards tailnet TCP traffic to the annotated Service. MagicDNS publishes `<slug>.<tailnet>.ts.net` on the tailnet.
+The operator watches for these, provisions a tailnet-joined proxy (its own StatefulSet + Service), and forwards tailnet TCP traffic to the annotated Service. MagicDNS publishes `<slug>.<tailnet-name>.ts.net` on the tailnet.
 
 Most charts expose Service annotations under `service.annotations` or `<subchart>.service.annotations`. Chart lacks the knob → fall back to a Kustomize `patches:` entry in the app's `kustomization.yaml` with a `kind: Service` target.
 
 ## Hostname hygiene
 
-**Do not commit the real tailnet name.** In docs and commit messages use the placeholder `<tailnet-name>.ts.net`. The MagicDNS short name itself (`grafana`, `longhorn`, etc.) is fine to commit.
+**Do not commit the real tailnet name.** In docs and commit messages use the placeholder `<tailnet-name>.ts.net`. The MagicDNS short name itself (e.g. `<app-slug>`) is fine to commit.
 
 ## Verification
 
@@ -85,18 +86,18 @@ After Flux reconciles:
 
 ```sh
 # Ingress-based (Recipe A): operator creates a proxy Service and a tls Secret
-kubectl get ingress -n <ns> <app>
-kubectl get svc,statefulset -n tailscale -l tailscale.com/parent-resource=<app>
+mise exec -- kubectl get ingress -n <ns> <app>
+mise exec -- kubectl get svc,statefulset -n tailscale -l tailscale.com/parent-resource=<app>
 
 # Annotation-based (Recipe B): operator creates a proxy StatefulSet in the tailscale namespace
-kubectl get svc -n <ns> <service> -o jsonpath='{.metadata.annotations}'
-kubectl get statefulset -n tailscale -l tailscale.com/parent-resource=<service>
+mise exec -- kubectl get svc -n <ns> <service> -o jsonpath='{.metadata.annotations}'
+mise exec -- kubectl get statefulset -n tailscale -l tailscale.com/parent-resource=<service>
 
 # MagicDNS record should resolve from any tailnet-joined device
 tailscale status | rg <slug>
 
 # hit it from the workstation (while on the tailnet)
-curl -sS -o /dev/null -w '%{http_code}\n' https://<slug>.<tailnet>.ts.net/
+curl -sS -o /dev/null -w '%{http_code}\n' https://<slug>.<tailnet-name>.ts.net/
 ```
 
 Do **not** expect the hostname to resolve from outside the tailnet — that is the whole point. If a non-tailnet device must reach the workload, the answer is `envoy-external`, not a Tailscale exception.

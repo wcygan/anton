@@ -14,8 +14,8 @@ spec:
     # Reference cluster-wide vars with ${VAR} — they resolve via
     # ks.yaml's postBuild.substituteFrom from the cluster-secrets Secret.
     {}
-  # Inherited from kubernetes/flux/cluster/ks.yaml — do NOT set per release:
-  #   install.crds: CreateReplace
+  # Inherited from kubernetes/components/flux-child-defaults — do NOT set per release:
+  #   install.crds / upgrade.crds: CreateReplace
   #   upgrade.cleanupOnFail: true
-  #   install.remediation.retries / upgrade.remediation.retries
-  #   upgrade.remediation.strategy: rollback
+  #   upgrade.strategy.name: RemediateOnFailure
+  #   upgrade.remediation.retries: 2

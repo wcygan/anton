@@ -61,8 +61,8 @@ copying that mapping into this skill.
 Run the narrow check that matches the edited files:
 
 ```sh
-python3 scripts/validate-flux-contract.py
-yq . kubernetes/apps/<namespace>/<app>/ks.yaml
-yq . kubernetes/apps/<namespace>/<app>/app/kustomization.yaml
-find . -name '*.sops.*' -not -name '.sops.yaml' -not -path './.private/*' -exec sops filestatus {} \;
+mise exec -- python3 scripts/validate-flux-contract.py
+mise exec -- yq . kubernetes/apps/<namespace>/<app>/ks.yaml
+mise exec -- yq . kubernetes/apps/<namespace>/<app>/app/kustomization.yaml
+mise exec -- find . -name '*.sops.*' -not -name '.sops.yaml' -not -path './.private/*' -exec sops filestatus {} \;
 ```

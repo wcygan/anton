@@ -18,7 +18,7 @@ Stop when: the bootstrap path still installs CNI, DNS, cert-manager, Flux operat
 
 ## Usage
 
-Use `scripts/bootstrap-apps.sh` through `task bootstrap:apps`. Edit `bootstrap/` only when a component blocks cluster startup. Put normal platform components, monitoring, gateways, and apps under `kubernetes/apps/`.
+Use `scripts/bootstrap-apps.sh` through `mise exec -- task bootstrap:apps`. Edit `bootstrap/` only when a component blocks cluster startup. Put normal platform components, gateways, and apps under `kubernetes/apps/`.
 
 ## Validation
 

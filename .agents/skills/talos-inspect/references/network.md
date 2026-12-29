@@ -26,8 +26,8 @@ $TALOS -e "$K8S1" -n "$NODES" get hostname               # configured vs effecti
 
 | Query | What to look for |
 | --- | --- |
-| `get links` | Physical interface `UP`, correct MTU (typically 1500), correct MAC. Bonded pairs appear as `bondX` + member links. |
-| `get addresses` | One static `/24` on the main interface matching `talos/talconfig.yaml`. The VIP `192.168.1.101` appears on whichever control plane currently owns it. |
+| `get links` | Primary LAN NIC `UP` at MTU 1500, plus the two 10GbE SFP+ point-to-point DAC interfaces `UP` at MTU 9000. |
+| `get addresses` | One static `/24` on the LAN NIC plus two `/31` host addresses on the 10GbE SFP+ DAC links matching `talos/talconfig.yaml`. The VIP `192.168.1.101` appears on whichever control plane currently owns it. |
 | `get routes` | Default route via `192.168.1.254`. No unexpected duplicates or blackholes. |
 | `get resolvers` | DNS matches the upstream configured in the machine config. |
 | `get hostname` | Matches the `hostname:` in `talos/talconfig.yaml` for that node. |
@@ -113,6 +113,6 @@ Cilium runs **above** this layer. If the host network is clean (links UP, VIP he
 
 ## Docs — WebFetch when unsure
 
-- `https://docs.siderolabs.com/talos/v1.12/talos-guides/network/` — network guide (static, DHCP, VLAN, bond, VIP)
-- `https://docs.siderolabs.com/talos/v1.12/learn-more/resources` — resource schemas (`links`, `addresses`, `routes`, `resolvers`, `affiliates`, `members`)
-- `https://docs.siderolabs.com/talos/v1.12/reference/configuration/network/` — machine config network field reference
+- `https://docs.siderolabs.com/talos/v1.15/talos-guides/network/` — network guide (static, DHCP, VLAN, bond, VIP)
+- `https://docs.siderolabs.com/talos/v1.15/learn-more/resources` — resource schemas (`links`, `addresses`, `routes`, `resolvers`, `affiliates`, `members`)
+- `https://docs.siderolabs.com/talos/v1.15/reference/configuration/network/` — machine config network field reference

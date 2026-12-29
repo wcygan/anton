@@ -4,7 +4,7 @@ title: Flux remediation
 
 # Flux remediation
 
-Flux applies everything committed under `kubernetes/` once bootstrap is done, reading the `deploy` branch that the [deploy gate](deploys.md) advances. When a Flux resource is stuck, the error you see is often downstream of the real one. Find the earliest failing object first.
+Flux applies everything committed under `kubernetes/` once bootstrap is done, reading the `deploy` branch that the [deploy gate](deploys.md) advances (along with a read-only authenticated auxiliary Git source via `flux-system/auxiliary`). When a Flux resource is stuck, the error you see is often downstream of the real one. Find the earliest failing object first.
 
 ```mermaid
 flowchart TB

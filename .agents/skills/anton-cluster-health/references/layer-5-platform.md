@@ -5,9 +5,9 @@ This is the silent-killer layer. Flux will report everything as healthy while on
 ## cert-manager
 
 ```sh
-kubectl -n cert-manager get pods
-kubectl get clusterissuers
-kubectl get issuers -A
+mise exec -- kubectl -n cert-manager get pods
+mise exec -- kubectl get clusterissuers
+mise exec -- kubectl get issuers -A
 ```
 
 **Healthy**: `cert-manager`, `cert-manager-webhook`, `cert-manager-cainjector` all Running; `ClusterIssuer` resources show `Ready=True`.
@@ -15,7 +15,7 @@ kubectl get issuers -A
 **Check for stuck Certificates**:
 
 ```sh
-kubectl get certificate -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,AGE:.metadata.creationTimestamp'
+mise exec -- kubectl get certificate -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,AGE:.metadata.creationTimestamp'
 ```
 
 Any `Ready=False` row is a stuck issuance. cert-manager will retry on its own; if a Certificate has been `False` for more than an hour, drill into its `CertificateRequest`/`Order`/`Challenge` chain.
@@ -24,7 +24,7 @@ Any `Ready=False` row is a stuck issuance. cert-manager will retry on its own; i
 
 If the store is not Ready, ExternalSecrets keep their last values. New values cannot materialize.
 
-The store name is `onepassword-connect`. The provider uses the 1Password SDK, not a Connect server.
+The store name is `onepassword-connect`. The provider uses the 1Password SDK (vault `anton`), not a Connect server.
 
 ```sh
 mise exec -- kubectl -n external-secrets get pods
@@ -36,6 +36,7 @@ If it is not `True`:
 
 ```sh
 mise exec -- kubectl describe clustersecretstore onepassword-connect
+mise exec -- kubectl -n external-secrets logs -l app.kubernetes.io/name=external-secrets --tail=50
 ```
 
 Common causes:
@@ -52,80 +53,91 @@ mise exec -- kubectl get externalsecret -A \
   -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status' | rg -v True
 ```
 
-Open `Cluster Health Glance`. Inspect the `External Secrets and 1Password` section.
-
 Check the shared counter without revealing the token:
 
 ```sh
-op service-account ratelimit <service-account-name-or-id> --format json
+mise exec -- op service-account ratelimit <service-account-name-or-id> --format json
 ```
 
 Token rotation does not reset the shared account daily counter.
 
 ## Envoy Gateway — the `Programmed` condition
 
-**Silent killer.** An envoy Gateway can be `Accepted=True` but `Programmed=False` — meaning the config was parsed but never actually configured on the data plane. HTTPRoutes attach to it, look healthy, and serve no traffic.
+**Silent killer.** An Envoy Gateway can be `Accepted=True` but `Programmed=False` — meaning the config was parsed but never actually configured on the data plane. HTTPRoutes attach to it, look healthy, and serve no traffic. Both the Envoy Gateway controller (`app.kubernetes.io/name=gateway-helm`) and the EnvoyProxy data-plane pods run in namespace `network`, scoped strictly to `${SECRET_DOMAIN}`.
 
 ```sh
-kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ACCEPTED:.status.conditions[?(@.type=="Accepted")].status,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
+mise exec -- kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ACCEPTED:.status.conditions[?(@.type=="Accepted")].status,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
 ```
 
 Any `Programmed=False` row is a silent outage.
 
 ```sh
-# Then inspect the full condition set
-kubectl describe gateway -A | less
+# Inspect Gateway conditions and Envoy Gateway pods in namespace network
+mise exec -- kubectl -n network describe gateway envoy-internal envoy-external
+mise exec -- kubectl -n network get pods -l app.kubernetes.io/instance=envoy-gateway
 ```
 
 Common causes:
 - Listener port conflict with another Gateway
-- TLS Secret referenced by the listener is missing or expired
-- envoy-gateway controller pod is crash-looping — check `kubectl -n envoy-gateway-system get pods`
+- TLS Secret (`${SECRET_DOMAIN/./-}-production-tls`) referenced by the listener is missing or expired
+- Envoy Gateway controller pod is crash-looping — check `mise exec -- kubectl -n network logs -l app.kubernetes.io/name=gateway-helm --tail=50`
 
-## Cloudflare tunnel
+## Cloudflare tunnel and ExternalDNS
 
-**Silent killer.** The pod runs fine, the Deployment is Ready, but the tunnel never re-registered with Cloudflare. You just fixed a QUIC→HTTP/2 regression in commit `42822fc3` — this failure mode is fresh in memory.
+**Silent killer.** The `cloudflare-tunnel` pod runs fine and the Deployment is Ready, but the tunnel never registered with Cloudflare. Anton forces HTTP/2 over TCP/7844 (`TUNNEL_TRANSPORT_PROTOCOL=http2`) because UDP/7844 QUIC egress is blocked.
 
 ```sh
 # Pod health
-kubectl -n network get deploy cloudflare-tunnel
-kubectl -n network get pods -l app.kubernetes.io/name=cloudflare-tunnel
+mise exec -- kubectl -n network get deploy cloudflare-tunnel cloudflare-dns
+mise exec -- kubectl -n network get pods -l app.kubernetes.io/name=cloudflare-tunnel
 
 # Registration and transport signals in retained logs
-kubectl -n network logs deploy/cloudflare-tunnel --tail=100 | \
+mise exec -- kubectl -n network logs deploy/cloudflare-tunnel --tail=100 | \
   grep -Ei 'Registered tunnel connection|ERR|connection refused|QUIC|http2'
 
 # Current error pulse
-kubectl -n network logs deploy/cloudflare-tunnel --since=6h | \
+mise exec -- kubectl -n network logs deploy/cloudflare-tunnel --since=6h | \
   grep -Ei 'ERR|connection refused'
 ```
 
-**Healthy**: Deployment Ready, retained logs show `Registered tunnel connection` after pod start or reconnect, and the current error pulse is empty.
+**Healthy**: Deployment Ready, retained logs show `Registered tunnel connection` after pod start or reconnect, and the current error pulse is empty. `cloudflare-dns` reconciles `DNSEndpoint` CRs for `${SECRET_DOMAIN}` only (`sources: ["crd"]`).
 
-**If only `ERR` lines**: Cloudflare token may be expired → `rotate-credential`. Or the tunnel transport is blocked — the current workaround is HTTP/2 (set in the Helm values after the QUIC block); verify that is still the case.
+**If only `ERR` lines**: Cloudflare token may be expired → `rotate-credential`. Or the tunnel transport regressed from HTTP/2 to QUIC — check `kubernetes/apps/network/cloudflare-tunnel/app/helmrelease.yaml`.
 
 ## k8s-gateway (split-horizon DNS)
 
-Handles `*.{cloudflare_domain}` lookups from the home network. If it is down, home-network clients get no answer for internal hostnames.
+Handles `*.${SECRET_DOMAIN}` lookups from the LAN via Cilium LB IP `192.168.1.102`. If it is down, LAN clients get no answer for internal HTTPRoute hostnames.
 
 ```sh
-kubectl -n network get pods -l app.kubernetes.io/name=k8s-gateway
+mise exec -- kubectl -n network get pods -l app.kubernetes.io/name=k8s-gateway
+mise exec -- kubectl -n network get svc k8s-gateway
 ```
 
-Quick resolution test from inside the cluster (you need to know the Service IP — it is `cluster_dns_gateway_addr` from `cluster.yaml`):
+If LAN resolution is suspected and the operator explicitly approves an ad hoc probe pod, test against the Service ClusterIP:
 
 ```sh
-kubectl run -n default dnscheck --rm -it --restart=Never \
-  --image=busybox:1.36 -- nslookup grafana.${CLOUDFLARE_DOMAIN} $(kubectl -n network get svc k8s-gateway -o jsonpath='{.spec.clusterIP}')
+mise exec -- kubectl run -n default dnscheck --rm -it --restart=Never \
+  --image=busybox:1.36 -- nslookup internal.${SECRET_DOMAIN} "$(mise exec -- kubectl -n network get svc k8s-gateway -o jsonpath='{.spec.clusterIP}')"
 ```
+
+## Tailscale Operator
+
+Provides the off-LAN Kubernetes API proxy (`tailscale-operator.<tailnet-name>.ts.net`) and tailnet workload exposure (`Ingress` / annotated `Service`).
+
+```sh
+mise exec -- kubectl -n tailscale get pods,svc,statefulset
+```
+
+**Healthy**: `operator` Deployment Ready, plus any active proxy StatefulSets Ready.
 
 ## One-shot platform pulse
 
 Paste this to get every silent-killer signal in one go:
 
 ```sh
-echo "=== cert-manager ===" && kubectl -n cert-manager get pods
-echo "=== ESO store ===" && kubectl get clustersecretstore onepassword-connect -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
-echo "=== gateways ===" && kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
-echo "=== cloudflare-tunnel ===" && kubectl -n network get deploy cloudflare-tunnel && kubectl -n network logs deploy/cloudflare-tunnel --tail=20 | grep -Ei 'Registered|ERR|http2|QUIC' | tail -5
+echo "=== cert-manager ===" && mise exec -- kubectl -n cert-manager get pods
+echo "=== ESO store ===" && mise exec -- kubectl get clustersecretstore onepassword-connect -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+echo "=== gateways ===" && mise exec -- kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
+echo "=== cloudflare-tunnel ===" && mise exec -- kubectl -n network get deploy cloudflare-tunnel && mise exec -- kubectl -n network logs deploy/cloudflare-tunnel --tail=20 | grep -Ei 'Registered|ERR|http2|QUIC' | tail -5
+echo "=== tailscale ===" && mise exec -- kubectl -n tailscale get pods
 ```

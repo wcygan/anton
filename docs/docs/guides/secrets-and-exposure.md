@@ -10,18 +10,20 @@ A Service is never exposed by default. To reach it from outside the cluster, you
 
 | Audience | Path | You declare |
 | --- | --- | --- |
-| LAN clients | Envoy internal gateway, resolved by split-horizon DNS | An `HTTPRoute` on the internal gateway |
-| The public internet | Cloudflare DNS and the shared tunnel to Envoy's external gateway | An `HTTPRoute` on `envoy-external`; for a non-primary domain, also a `DNSEndpoint` |
+| LAN clients | Envoy internal gateway, resolved by split-horizon DNS | An `HTTPRoute` on `envoy-internal` (scoped to the primary domain) |
+| The public internet | Cloudflare DNS and the shared tunnel to Envoy's external gateway | An `HTTPRoute` on `envoy-external` (scoped to the primary domain) and an explicit `DNSEndpoint` targeting the shared tunnel |
 | Operators over Tailscale | Tailscale ingress | A Tailscale ingress for the service |
 
 Public and private listeners are separate trust boundaries. Every public service uses the one shared tunnel; apps do not run their own `cloudflared` ([ADR 0023](../decisions/0023-shared-cloudflare-tunnel-only.md)). Externally routed apps also carry default-deny network policies ([ADR 0029](../decisions/0029-restore-pod-security-isolate-public-workloads.md)).
+
+Cluster gateways (`envoy-internal` and `envoy-external`), `k8s-gateway`, Cloudflare Tunnel ingress, and `external-dns` (`DNSEndpoint` CRD-only mode) are scoped strictly to the primary domain ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)). Secondary domains were removed when stateless public websites moved to Cloudflare Workers Static Assets.
 
 ## Choose a secret source
 
 | Secret | Mechanism |
 | --- | --- |
 | Infrastructure values committed to the repository | SOPS-encrypted with age; edit through `sops <file>` |
-| Application credentials | External Secrets Operator, fed by the 1Password SDK |
+| Application credentials | External Secrets Operator, fed by the 1Password SDK (`ClusterSecretStore` `onepassword-connect`) |
 
 Never commit cleartext values. To diagnose delivery, check the `ExternalSecret` conditions and the target Secret's metadata, not its data.
 

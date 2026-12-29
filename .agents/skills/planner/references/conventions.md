@@ -13,8 +13,8 @@ Plans live in the sibling private checkout at repo-root-relative `../anton-priva
 - `NNNN` — 4-digit zero-padded sequential number, allocated as `max(existing) + 1`. Never reuse, never renumber, never gap-fill. Numbers allocated here are independent of ADR numbers (plan 0001 and ADR 0001 coexist).
 - `kebab-slug` — lowercase, hyphenated. 4–6 meaningful words from the title. Drop articles, prepositions, adjectives that add no information.
   - "Migrate Tailscale to the new tailnet" → `migrate-tailscale-new-tailnet`
-  - "Adopt Longhorn as replicated block storage" → `adopt-longhorn-block-storage`
-  - "Roll out kube-prometheus-stack" → `rollout-kube-prometheus-stack`
+  - "Upgrade Talos to v1.15 across control planes" → `upgrade-talos-v1-15`
+  - "Rotate cluster CA certificates" → `rotate-cluster-ca-certificates`
 
 The slug is human-readable shorthand; the NNNN is the canonical identifier.
 
@@ -99,7 +99,7 @@ Active plans use `Draft`, `In-progress`, or `Blocked`. Terminal plans (`Done` / 
 ## Interaction with memory
 
 - Auto-memory is for ephemeral, unpredictable cross-session hints ("the last time I hit X, the fix was Y"). Retains because future-me will re-encounter X unexpectedly.
-- Plans are for structured, predictable initiative state ("here's what's left on the Longhorn rollout"). Retained because future-me needs to resume deliberately.
+- Plans are for structured, predictable initiative state ("here's what's left on the Talos v1.15 rolling upgrade"). Retained because future-me needs to resume deliberately.
 
 When a memory entry starts looking more like a plan (checklist, multiple sessions, acceptance criteria), promote it: open a plan and delete the memory. Don't maintain both.
 

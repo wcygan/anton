@@ -38,9 +38,9 @@ Seven gates. Every one is pass/fail. Any red rejects the candidate — soft-scor
 
 ### Gate 4 — Integration fit
 
-**Green** — Speaks Gateway API (not `Ingress`), reads secrets from `Secret` objects (ExternalSecret-compatible), exposes `/metrics` in Prometheus format, accepts config from a mounted file or env vars. Ships a `ServiceMonitor` or has a chart option for one.
+**Green** — Speaks Gateway API (not `Ingress`, except Tailscale `Ingress` per ADR 0012), reads secrets from `Secret` objects (ExternalSecret-compatible), exposes `/metrics` in Prometheus format (compatible with `prometheus-operator-crds` if observability is ever re-adopted), and accepts config from a mounted file or env vars.
 
-**Red** — Ships its own ingress controller, its own cert issuer, its own secret CRD, its own monitoring sidecar, or its own DNS server. Anton already has one of each; a second forks the story and doubles the maintenance surface.
+**Red** — Ships its own ingress controller, its own cert issuer, its own secret CRD, its own CNI, or its own DNS server. Anton already has one of each active Tier-0 layer (Cilium, cert-manager, ESO, envoy-gateway, external-dns, cloudflared, k8s-gateway, Tailscale operator); a second forks the story and doubles the maintenance surface.
 
 **Measure**: grep the chart's default values for `ingress:`, `cert:`, `sealed`, `tls.autoGenerate`. Any of these that aren't off-by-default are a yellow flag; any that are structural are red.
 
@@ -147,9 +147,9 @@ Runs only after all seven hard gates pass. Score each attribute `2` (green) / `1
 | Maintenance burden | ×3 | clear semver, no breaking change in last 3 minors, CHANGELOG readable | occasional breaking changes with migration notes | frequent breaking changes, CRD schema churn, or undocumented majors |
 | Resource footprint | ×2 | <200Mi RAM and <100m CPU steady-state per replica, single replica is fine | 200–500Mi or multi-replica by default | >500Mi per replica, requires HA (3 replicas), or has OOM-related open issues |
 | Docs quality | ×2 | official install works copy-paste on Talos+Flux, has upgrade guide and troubleshooting | docs exist but gaps in upgrade path | docs missing, wiki-only, or contradict chart behavior |
-| Storage requirements | ×2 | stateless OR single small PVC (<5Gi) on existing CSI | single larger PVC or multiple small PVCs | HA storage, RWX, or demands a specific storage class anton doesn't have |
+| Storage requirements | ×2 | stateless (Anton has 0 PVCs and no active CSI under ADR 0046) | small ephemeral state, or single small PVC once a storage layer is re-adopted | HA storage, RWX, or demands a specific storage class Anton does not run |
 | Community depth | ×1 | >500 stars OR active Discord/Slack OR present in home-operations / cluster-template ecosystem | 100–500 stars, quiet community, or niche audience | <100 stars, no community channel, no ecosystem presence |
-| Observability hooks | ×1 | ships `/metrics` + `ServiceMonitor` chart option, structured JSON logs | `/metrics` only, no ServiceMonitor option | no metrics endpoint, unstructured logs, or requires agent sidecar to observe |
+| Observability hooks | ×1 | ships `/metrics` + `ServiceMonitor` chart option (CRDs present via `prometheus-operator-crds`), structured JSON logs | `/metrics` only, no ServiceMonitor option | no metrics endpoint, unstructured logs, or requires agent sidecar to observe |
 
 **Weighted total**: sum of (score × weight) across 7 rows, max **34**.
 

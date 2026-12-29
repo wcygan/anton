@@ -29,13 +29,12 @@ separate. A missing resource after cleanup is not always the first cause.
 
 Treat each item as a hypothesis until current evidence supports it.
 
-## Airflow precedent
+## Historical precedent (retired Airflow chart)
 
-Anton's Airflow migration Job uses `migrateDatabaseJob.useHelmHooks: false`.
-Flux then owns a normal Job before dependent workloads become ready.
-
-The Airflow foundation contract rejects `useHelmHooks: true`. This is a
-project-specific repair, not a default for every chart.
+Before Airflow was retired under ADR 0040, Anton's Airflow migration Job used
+`migrateDatabaseJob.useHelmHooks: false` so Flux owned a normal Job before
+dependent workloads became ready rather than deadlocking inside a Helm hook.
+That repair illustrates the pattern, not a default for every chart.
 
 ## Mutation boundary
 

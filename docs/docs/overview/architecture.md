@@ -27,11 +27,11 @@ flowchart TB
 
 | Layer | Source | Changed by | Guide |
 | --- | --- | --- | --- |
-| Machines | `talos/talconfig.yaml`, `talos/talenv.yaml`, and patches | Generating config, then a separately approved Talos apply | [Talos and node health](../guides/talos.md) |
+| Machines | `talos/talconfig.yaml`, `talos/talenv.yaml`, and patches | Generating config via `scripts/talos-genconfig.py`, then a separately approved Talos apply | [Talos and node health](../guides/talos.md) |
 | Bootstrap | `bootstrap/helmfile.d/` | Rebuilding the cluster from scratch | — |
-| Steady state | `kubernetes/apps/` | A commit on `main` that passes the [deploy gate](../guides/deploys.md), which Flux then reconciles | [Flux remediation](../guides/flux.md) |
+| Steady state | `kubernetes/apps/` | A commit on `main` that passes the [deploy gate](../guides/deploys.md), which Flux then reconciles (along with the read-only authenticated auxiliary Git source) | [Flux remediation](../guides/flux.md) |
 
-Bootstrap installs the network, DNS, certificate issuer, registry mirror, and Flux so the cluster can start. Flux then manages those same components from Git along with everything else. Generated Talos machine configuration is never edited by hand.
+Bootstrap installs the network, DNS, certificate issuer, peer image cache, and Flux so the cluster can start. Flux then manages those same components from Git along with everything else. Generated Talos machine configuration is never edited by hand.
 
 A merged change records intent. It proves nothing about the live cluster until the owning layer has applied it and the result has been observed.
 
@@ -39,8 +39,8 @@ A merged change records intent. It proves nothing about the live cluster until t
 
 Workloads do not provision infrastructure directly. They declare what they need, and shared platform services supply it:
 
-- **Exposure:** an `HTTPRoute` on the internal or external gateway (scoped to the primary domain), or a Tailscale ingress. See [secrets and exposure](../guides/secrets-and-exposure.md).
+- **Exposure:** an `HTTPRoute` on the internal or external gateway (scoped to the primary domain, with an explicit `DNSEndpoint` for public routes), or a Tailscale ingress. See [secrets and exposure](../guides/secrets-and-exposure.md).
 - **Credentials:** an `ExternalSecret` that External Secrets Operator fills from 1Password, or SOPS-encrypted infrastructure secrets in Git.
 - **Image sharing and reloads:** Spegel caches pulled container layers across nodes, and Reloader restarts annotated workloads when a ConfigMap or Secret changes.
 
-In December 2026 Anton retired its in-cluster storage, database, registry, secondary CNI, and observability stacks ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)). Cilium now runs as the exclusive CNI while the 10 Gbit SFP+ inter-node links remain available at the host layer.
+In December 2026 Anton retired its in-cluster storage, database, registry, secondary CNI, observability, and Flux Image Automation stacks ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)). Cilium now runs as the exclusive CNI while the 10 Gbit SFP+ inter-node links remain available at the host layer.

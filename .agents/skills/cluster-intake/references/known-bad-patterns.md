@@ -34,7 +34,7 @@ The two patterns **without** a learning carve-out are #4 (duplicates at the Tier
 
 **Pattern**: Install kube-prometheus-stack + Loki + Grafana + Tempo + Alertmanager + Grafana Alloy all at once as a *production monitoring story*, before the cluster has any workloads you actually need to observe.
 
-**Why it fails as concrete need**: 4–8 GB RAM and noticeable CPU on a 3-node cluster, watching a handful of stateless apps that never page. Anton's removal commits include the full LGTM stack (`1753eec8`) — it was added and removed under exactly this framing.
+**Why it fails as concrete need**: 4–8 GB RAM and noticeable CPU on a 3-node cluster, watching a handful of stateless apps that never page. Anton removed its original LGTM stack (`1753eec8`) and later retired its second observability wave (kube-prometheus-stack, Loki, OTel, ClickStack, ntfy) in [ADR 0046](../../../../docs/docs/decisions/0046-reset-to-minimal-cluster-baseline.md) under the same lesson: self-hosting an observability stack without stateful consumers creates ongoing maintenance churn.
 
 **Acceptable variant for concrete need**: Start with `metrics-server` (already installed) + a single blackbox-exporter probe + one uptime alert to a notification channel you actually read. Add logs when you have a real question only logs can answer. Add traces never, or only when you have a real latency mystery.
 
@@ -70,7 +70,7 @@ Use Vault only when you already operate it professionally and reuse that experie
 
 **Acceptable variant**: Reconfigure the new app's chart to use the existing layer (almost always possible for ingress via Gateway API and for secrets via ESO). If the chart hard-requires ingress-nginx specifically, that's a Gate 4 (integration fit) failure — reject.
 
-**No learning carve-out**: Replacing or duplicating a Tier-0 component (Cilium, cert-manager, ESO, envoy-gateway, external-dns, cloudflared) is not an intake even under learning intent — it's a Tier-0 swap. Handle as a deliberate migration in its own decision, with a proper rollback plan, not as a side-by-side experiment. Running two CNIs "to learn" is how clusters get wedged at 3am.
+**No learning carve-out**: Replacing or duplicating a Tier-0 component (Cilium, cert-manager, ESO, envoy-gateway, external-dns, cloudflared, k8s-gateway, Tailscale operator) is not an intake even under learning intent — it's a Tier-0 swap. Handle as a deliberate migration in its own decision, with a proper rollback plan, not as a side-by-side experiment. Running two CNIs "to learn" is how clusters get wedged at 3am.
 
 ## 7. Kubernetes for a workload that doesn't need it
 

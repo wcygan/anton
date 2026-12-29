@@ -4,7 +4,7 @@ Goal: Maintain Talos source config and generated machine configs with one-node-a
 
 Success means:
 - Source edits land in `talos/talconfig.yaml`, `talos/talenv.yaml`, or `talos/patches/`.
-- Generated files in `talos/clusterconfig/` come from `task talos:generate-config`.
+- Generated files in `talos/clusterconfig/` come from `mise exec -- task talos:generate-config` (verify without writing via `mise exec -- task talos:check-config`).
 - SOPS files stay encrypted and node operations preserve etcd quorum.
 
 Stop when: generated config is refreshed when needed, validation output is captured, and any live apply/upgrade/reset waits for explicit operator approval.
@@ -20,10 +20,11 @@ Stop when: generated config is refreshed when needed, validation output is captu
 ## Commands
 
 ```sh
-task talos:generate-config
-task talos:apply-node IP=<ip> MODE=auto
-task talos:upgrade-node IP=<ip>
-task talos:upgrade-k8s
+mise exec -- task talos:generate-config
+mise exec -- task talos:check-config
+mise exec -- task talos:apply-node IP=<ip> MODE=auto
+mise exec -- task talos:upgrade-node IP=<ip>
+mise exec -- task talos:upgrade-k8s
 ```
 
 Use `./talos/clusterconfig/talosconfig` and Tailscale MagicDNS names (`k8s-1`, `k8s-2`, `k8s-3`) for read-only inspection.

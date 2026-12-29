@@ -50,6 +50,8 @@ From the repository root:
 
 ```sh
 mise exec -- python3 scripts/validate-documentation.py
+mise exec -- python3 scripts/validate-public-privacy.py
+mise exec -- bun run --cwd docs check:design
 mise exec -- bun run --cwd docs typecheck
 mise exec -- bun run --cwd docs build
 ```

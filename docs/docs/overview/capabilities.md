@@ -14,13 +14,13 @@ This map lists the shared services Anton currently provides and the component be
 | --- | --- |
 | Node operating system | **Talos Linux** — immutable, API-managed bare-metal nodes with hardware watchdog and idle mitigations. |
 | GitOps | **Flux CD** — `flux-operator` and `flux-instance` reconciling the validated `deploy` branch plus a read-only authenticated auxiliary Git source. |
-| Pod networking | **Cilium** — exclusive CNI, kube-proxy replacement, L2 announcements, network policy enforcement, and Hubble flow inspection. |
+| Pod networking | **Cilium** — exclusive CNI (`05-cilium.conflist`), kube-proxy replacement, L2 announcements, network policy enforcement, and Hubble flow inspection with automated CronJob TLS rotation. |
 | Internal DNS | **CoreDNS** for cluster names; **k8s-gateway** for split-horizon answers on the LAN. |
 | Private remote access | **Tailscale** — operator Kubernetes API proxy, direct Talos node access, and selected private service ingress. |
 | Public ingress | **Cloudflare Tunnel + Envoy Gateway** — explicitly declared public routes on the primary domain. |
-| Internal ingress | **Envoy Gateway** — internal Gateway API routes. |
-| DNS and certificates | **external-dns + cert-manager** — primary-domain DNS records and automated TLS certificate issuance. |
-| Secret delivery | **SOPS with age** for encrypted repository files; **External Secrets Operator + 1Password SDK** for application credentials. |
+| Internal ingress | **Envoy Gateway** — internal Gateway API routes on the primary domain. |
+| DNS and certificates | **external-dns + cert-manager** — `DNSEndpoint` CRD-only primary-domain DNS records and automated TLS certificate issuance. |
+| Secret delivery | **SOPS with age** for encrypted repository files; **External Secrets Operator + 1Password SDK** (`ClusterSecretStore` `onepassword-connect`) for application credentials. |
 
 </div>
 
@@ -42,6 +42,6 @@ Operators reach the Kubernetes API and each node's Talos API through Tailscale. 
 
 ## Retired stacks
 
-In December 2026 ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton moved stateless public websites to Cloudflare Workers Static Assets and retired its in-cluster storage, database, registry, secondary CNI, admission policy, and observability stacks (Longhorn, SeaweedFS, Harbor, CloudNativePG, Dragonfly, `kube-prometheus-stack`, Loki, OpenTelemetry Collector, ntfy, Kyverno, Multus, Whereabouts, and Flux Image Automation).
+In December 2026 ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton moved stateless public websites to Cloudflare Workers Static Assets and retired its in-cluster storage, database, registry, secondary CNI, admission policy, and observability stacks (Longhorn, SeaweedFS, Harbor, CloudNativePG, Dragonfly, `kube-prometheus-stack`, Loki, OpenTelemetry Collector, ClickStack, ntfy, Kyverno, Multus, Whereabouts, `storage-vxlan`, `snapshot-controller`, `pod-gc`, `priority-classes`, `playground`, and Flux Image Automation).
 
 See [Minimal cluster baseline reset](../records/minimal-baseline-reset.md) and [Investigations and lessons](../records/index.md) for historical records. Re-adopting any retired component requires a new architectural decision.

@@ -16,7 +16,7 @@ mise exec -- kubectl config current-context
 mise exec -- task --list
 ```
 
-Run commands through `mise exec` so they use the pinned versions. Take task names from `task --list`, not from old notes.
+Run commands through `mise exec --` so they use the pinned versions. Take task names from `mise exec -- task --list`, not from old notes.
 
 ## Read-only health pass
 
@@ -57,8 +57,10 @@ Then use the guide for that layer:
 
 ## Rebuild readiness
 
-`scripts/check-rebuild-prerequisites.py` audits, offline, whether committed sources describe a dependency-ordered rebuild. It never contacts the cluster or reads secrets. `PASS` means a declared source exists, and `UNKNOWN` means Git alone cannot prove availability. A clean audit is not a restore test.
+Rebuilding Anton from scratch requires both committed repository sources (`talos/`, `bootstrap/helmfile.d/`, and `kubernetes/apps/`) and external operator-held inputs (Talos secrets, the SOPS age identity, 1Password credentials, and upstream OCI charts and images). Git alone cannot prove external availability, and a committed-source audit is not a restore test.
+
+The legacy offline audit script `scripts/check-rebuild-prerequisites.py` was written for the pre-[ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md) storage and registry topology and does not validate the current minimal baseline.
 
 ## Changing anything
 
-Force reconciliation, restarts, port-forwards, debug pods, storage changes, and Talos applies are live actions. Each needs explicit operator approval, the matching subsystem procedure, and a stated expected result. A passing repository validation is not, by itself, a reason to apply.
+Force reconciliation, restarts, port-forwards, debug pods, node maintenance, and Talos applies are live actions. Each needs explicit operator approval, the matching subsystem procedure, and a stated expected result. A passing repository validation is not, by itself, a reason to apply.

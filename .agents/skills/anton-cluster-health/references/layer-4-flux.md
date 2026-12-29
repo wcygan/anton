@@ -4,14 +4,15 @@ Flux is GitOps. If any controller in `flux-system` is down, the reconciliation e
 
 ## Controllers
 
-Anton runs the four standard Flux controllers:
+Anton runs `flux-operator` plus the four standard Flux controllers (Flux Image Automation controllers were retired under ADR 0046):
 
 ```sh
 mise exec -- flux check
-kubectl -n flux-system get pods
+mise exec -- kubectl -n flux-system get pods
 ```
 
 Expected pods (all `Running`, `1/1`, zero recent restarts):
+- `flux-operator` — manages the `FluxInstance` lifecycle
 - `source-controller` — pulls Git/OCI/Helm artifacts
 - `kustomize-controller` — applies Kustomizations (this is where SOPS decryption happens)
 - `helm-controller` — reconciles HelmReleases
@@ -19,13 +20,15 @@ Expected pods (all `Running`, `1/1`, zero recent restarts):
 
 **If `flux check` fails**: read the stderr carefully. A CRD version skew surfaces here.
 
-## Root Kustomization
+## Root Kustomizations and Deploy Gate
 
 ```sh
-mise exec -- flux -n flux-system get ks flux-system
+mise exec -- flux -n flux-system get ks flux-system auxiliary-root
+mise exec -- task deploy:status
 ```
 
-This is the Kustomization that defines *all other* Kustomizations. If it is `Ready=False`, the tree is frozen — no app gets updates until you fix this one.
+- `flux-system/flux-system` tracks the `deploy` branch (fast-forwarded by the Deploy Gate from passing `main` commits) and defines all public Anton Kustomizations. If it is `Ready=False`, the tree is frozen. If it is `Ready=True` but behind `main`, check `mise exec -- task deploy:status` (see `verify-deploy-gate`).
+- `flux-system/auxiliary-root` syncs the companion private repository via `GitRepository/auxiliary` (authenticated by `ExternalSecret/auxiliary-git-auth` with a read-only PAT).
 
 ## Sources
 
@@ -38,7 +41,8 @@ mise exec -- flux get sources helm -A
 **Healthy**: all sources `Ready=True`, recent revisions, no error suffix in the status column.
 
 **Common failures**:
-- `git` source `Ready=False` with `authentication required` — deploy key expired or revoked. Hand off to `rotate-credential`.
+- `flux-system` git source `Ready=False` with `authentication required` — deploy key expired or revoked. Hand off to `rotate-credential`.
+- `auxiliary` git source `Ready=False` with `authentication required` — read-only PAT in 1Password (`auxiliary-git`) or `ExternalSecret/auxiliary-git-auth` failed; check Layer 5 ESO status.
 - `oci` source `Ready=False` with `manifest unknown` — the referenced tag was deleted upstream; the HelmRelease is pinning a missing version
 - `helm` source slow but not failing — upstream repository is rate-limiting; usually self-heals
 
@@ -75,7 +79,7 @@ Message: failed to decrypt secrets.sops.yaml: ... failed to create sops data key
 **Verify the Flux-side Secret exists**:
 
 ```sh
-kubectl -n flux-system describe secret sops-age
+mise exec -- kubectl -n flux-system describe secret sops-age
 ```
 
 `kubectl describe secret` prints key names and byte counts without exposing the private key. If the Secret exists but decryption still fails, hand off to credential rotation or operator-approved key inspection outside agent.
@@ -90,10 +94,10 @@ variable substitution failed: cluster-secrets not found
 
 ```sh
 # Verify the Secret exists and has keys without printing values
-kubectl -n flux-system describe secret cluster-secrets
+mise exec -- kubectl -n flux-system describe secret cluster-secrets
 ```
 
-If `cluster-secrets` is missing entirely, something deleted it. It is defined in `kubernetes/components/sops/cluster-secrets.sops.yaml` and created by the root Kustomization.
+If `cluster-secrets` is missing entirely, something deleted it. It is defined in `kubernetes/components/sops/cluster-secrets.sops.yaml` and provided to every namespace that includes `components: [../../components/sops]`.
 
 ## When to hand off
 

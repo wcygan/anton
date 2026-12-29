@@ -18,19 +18,19 @@ Check availability at runtime with `command -v kubent pluto nova` through the re
 Target the k8s version currently pinned in `talos/talenv.yaml` so the audit matches reality:
 
 ```sh
-K8S_VERSION=$(yq '.kubernetesVersion' talos/talenv.yaml)
+K8S_VERSION=$(mise exec -- yq '.kubernetesVersion' talos/talenv.yaml)
 
 # Live-cluster API deprecations
-kubent --context "$(kubectl config current-context)" 2>&1
+mise exec -- kubent --context "$(mise exec -- kubectl config current-context)" 2>&1
 
 # Rendered manifests — check what is in the repo
-pluto detect-files -d kubernetes/ --target-versions k8s="${K8S_VERSION}"
+mise exec -- pluto detect-files -d kubernetes/ --target-versions k8s="${K8S_VERSION}"
 
 # Installed Helm releases — check what is actually in the cluster
-pluto detect-helm --target-versions k8s="${K8S_VERSION}"
+mise exec -- pluto detect-helm --target-versions k8s="${K8S_VERSION}"
 
 # Helm release drift vs. upstream latest
-nova find --format table
+mise exec -- nova find --format table
 
 # Toolchain drift (read-only — does not install)
 mise outdated
@@ -54,7 +54,7 @@ Empty findings are the desired state. Record collector counts and coverage: kube
 
 **Known false positives in Anton**:
 
-- Rook-Ceph CRDs were removed in commit `889a9662` but leftover manifests may still exist in archived paths. Confirm no active HelmRelease references them before treating as real.
+- Retired-stack CRDs or archived manifests may linger if an older cleanup missed them. Confirm no active HelmRelease references a flagged resource before treating it as real.
 - `flux-local` CI pre-validates manifests with a different target version than your local `K8S_VERSION`. Trust the skill's output (which uses `talenv.yaml`), not flux-local's.
 
 ### nova

@@ -74,7 +74,7 @@ After writing the ADR, return its number to the caller.
 
 Triggered by:
 - requesting an ADR listing, optionally filtered by status or category
-- `cluster-intake` Step 2 (the removal-detection lookup) — internally invokes this with `--status Reverted --affects <candidate-category>` to find prior reverts
+- `cluster-intake` Step 2 (the removal-detection lookup) — internally invokes this to inspect `status: Reverted` ADRs and accepted retirement ADRs (such as ADR 0040 and ADR 0046) matching `<candidate-category>`
 
 ### Steps
 
@@ -111,7 +111,7 @@ Triggered by:
 
 ## Related skills and agents
 
-- `cluster-intake` / `cluster-intake` — the dominant authoring path. Hand off here on every verdict.
+- `cluster-intake` — the dominant authoring path. Hand off here on every verdict.
 - `add-flux-app` / `flux-app-author` — invoked *after* an `Accepted` ADR that involves new manifests.
 - `~/skills/context-repo-adr` (user-level) — format-compatible but not invoked at runtime. If the user adopts the full context-repo convention later, the existing ADRs will Just Work.
 

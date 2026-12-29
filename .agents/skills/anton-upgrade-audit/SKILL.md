@@ -87,10 +87,11 @@ Full heuristics, Talos-area pairing rules, and "never batch" exceptions → [mer
 Renovate sees version bumps. It does **not** see "you are using an API the new version removed." Run before recommending any Tier 4 cluster major:
 
 ```sh
-kubent --context "$(kubectl config current-context)" 2>&1 | tail -40
-pluto detect-files -d kubernetes/ --target-versions k8s=$(yq '.kubernetesVersion' talos/talenv.yaml) 2>&1 | tail -40
-pluto detect-helm --target-versions k8s=$(yq '.kubernetesVersion' talos/talenv.yaml) 2>&1 | tail -40
-nova find --format table 2>&1 | tail -40
+K8S_VERSION="$(mise exec -- yq '.kubernetesVersion' talos/talenv.yaml)"
+mise exec -- kubent --context "$(mise exec -- kubectl config current-context)" 2>&1 | tail -40
+mise exec -- pluto detect-files -d kubernetes/ --target-versions k8s="${K8S_VERSION}" 2>&1 | tail -40
+mise exec -- pluto detect-helm --target-versions k8s="${K8S_VERSION}" 2>&1 | tail -40
+mise exec -- nova find --format table 2>&1 | tail -40
 mise outdated 2>&1
 ```
 

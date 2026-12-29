@@ -51,7 +51,7 @@ the predicted transition and rollback before the restart.
 Retain the owner, version, epoch, completion time, consumer revision, and first
 accepted operation. Adapt the receipt fields to the consumer contract.
 
-For an Airflow shadow gate, retain this exact nonsecret receipt shape:
+Example nonsecret receipt shape for an automated acceptance gate:
 
 ```json
 {

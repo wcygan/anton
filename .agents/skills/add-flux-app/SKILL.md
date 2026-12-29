@@ -97,7 +97,7 @@ Pick one path; do not mix for the same secret.
 
 **Path 1 — ExternalSecret (default for new apps, pulls from 1Password).**
 1. Hand off creation of the item in the `anton` 1Password vault unless that external mutation was explicitly authorized. Field names are case-sensitive.
-2. Author `app/externalsecret.yaml` directly. Template shape and field-mapping rules: `anton-repo-conventions/references/secrets.md`. Copy from an in-tree ExternalSecret (e.g. `kubernetes/apps/network/cloudflare-tunnel/app/externalsecret.yaml`).
+2. Author `app/externalsecret.yaml` directly. Template shape and field-mapping rules: `anton-repo-conventions/references/secrets.md`. Copy from an in-tree ExternalSecret (e.g. `kubernetes/apps/flux-system/auxiliary/app/externalsecret.yaml`).
 3. Register the approved references and target keys in `scripts/data/external-secret-contract.json`.
 4. Add `- ./externalsecret.yaml` to the app's `kustomization.yaml`.
 5. Run `mise exec -- task contracts:validate`.
@@ -118,7 +118,7 @@ Full templates and field-mapping rules: `anton-repo-conventions/references/secre
 
 ## Variant — the app needs an HTTPRoute
 
-That belongs to a different skill. Use `expose-service` for HTTPRoute, gateway choice, secondary-domain DNSEndpoint, and certificate sourcing.
+That belongs to a different skill. Use `expose-service` for HTTPRoute, gateway choice, Tailscale exposure, and public tunnel `DNSEndpoint` authoring on `${SECRET_DOMAIN}`.
 
 ## Pre-commit checklist
 

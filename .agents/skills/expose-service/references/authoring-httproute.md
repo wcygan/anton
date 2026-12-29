@@ -39,7 +39,22 @@ Use this unless the chart explicitly documents a `route:` schema. It works with 
      - ./httproute.yaml
    ```
 
-3. Commit + push, then `task reconcile` (or wait for the Flux interval). HTTPRoutes don't need encryption; if you also authored a `*.sops.*` file, run `sops -e -i <file>` before committing.
+3. If exposing publicly via `envoy-external`, also add `dnsendpoint.yaml` pointing at `external.${SECRET_DOMAIN}` and list it in `app/kustomization.yaml`:
+
+   ```yaml
+   ---
+   apiVersion: externaldns.k8s.io/v1alpha1
+   kind: DNSEndpoint
+   metadata:
+     name: <app>
+   spec:
+     endpoints:
+       - dnsName: "<app>.${SECRET_DOMAIN}"
+         recordType: CNAME
+         targets: ["external.${SECRET_DOMAIN}"]
+   ```
+
+4. Validate with `mise exec -- python3 scripts/validate-flux-contract.py` (HTTPRoutes don't need encryption; if you also authored a `*.sops.*` file, run `mise exec -- sops -e -i <file>`). Hand off commit, push to `main` (which the Deploy Gate promotes to `deploy`), and optional `mise exec -- task reconcile` when authorized.
 
 ## Workflow B — HTTPRoute inside HelmRelease values
 

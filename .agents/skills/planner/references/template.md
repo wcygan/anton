@@ -29,8 +29,8 @@ One paragraph. What "done" looks like in plain language — not a task list, the
 
 Outcomes that must be true at `close done`. Not tasks — conditions. 2–5 bullets.
 
-- [ ] Criterion 1 (e.g., "all workloads backed by Longhorn volumes")
-- [ ] Criterion 2 (e.g., "runbook for single-node loss added to `docs/`")
+- [ ] Criterion 1 (e.g., "all three nodes pass `talos:node-gate` post phase on the target version")
+- [ ] Criterion 2 (e.g., "public guide updated under `docs/docs/guides/`")
 - [ ] Criterion 3
 
 ## Tasks
@@ -53,11 +53,11 @@ Append-only timeline of decisions and surprises made *during* execution. Newest 
 
 Pointers to ground truth — this plan does not duplicate what lives elsewhere.
 
-- Related ADRs: 0005, 0006
+- Related ADRs: 0045, 0046
 - Renovate dashboard: <URL or issue number>
-- Flux kustomizations: `longhorn`, `longhorn-config`
-- Cluster check: `kubectl get hr -n storage`
-- Memory entries this plan supersedes: `project_longhorn_rollout.md` (to be deleted once plan is in use)
+- Flux kustomizations: `envoy-gateway`, `cloudflare-tunnel`
+- Cluster check: `mise exec -- flux get hr -n network`
+- Memory entries this plan supersedes: `<name>.md` (to be deleted once plan is in use)
 ```
 
 ---

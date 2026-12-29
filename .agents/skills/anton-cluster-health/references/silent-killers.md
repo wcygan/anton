@@ -21,7 +21,7 @@ mise exec -- flux -n <ns> describe ks <name> | grep -A3 -i 'decrypt'
 **Verify the Flux-side Secret exists**:
 
 ```sh
-kubectl -n flux-system describe secret sops-age
+mise exec -- kubectl -n flux-system describe secret sops-age
 ```
 
 `describe` prints key names and byte counts without exposing the private key. **Fix path**: `rotate-credential` (age key) or operator-approved key inspection outside agent. Full detail: [layer-4-flux](layer-4-flux.md).
@@ -35,16 +35,16 @@ kubectl -n flux-system describe secret sops-age
 **Probe**:
 
 ```sh
-kubectl get clustersecretstore onepassword-connect -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+mise exec -- kubectl get clustersecretstore onepassword-connect -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 # If not True:
-kubectl describe clustersecretstore onepassword-connect
-kubectl -n external-secrets logs -l app.kubernetes.io/name=external-secrets --tail=50
+mise exec -- kubectl describe clustersecretstore onepassword-connect
+mise exec -- kubectl -n external-secrets logs -l app.kubernetes.io/name=external-secrets --tail=50
 ```
 
 **Check which ExternalSecrets are frozen**:
 
 ```sh
-kubectl get externalsecret -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status' | grep -v True
+mise exec -- kubectl get externalsecret -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status' | grep -v True
 ```
 
 **Fix path**: `rotate-credential` (1Password service-account token) or check outbound network reachability to the 1Password API. Full detail: [layer-5-platform](layer-5-platform.md).
@@ -53,36 +53,36 @@ kubectl get externalsecret -A -o custom-columns='NS:.metadata.namespace,NAME:.me
 
 ## 3. Envoy Gateway `Programmed=False`
 
-**Symptom**: HTTPRoutes attach cleanly, status shows `Accepted=True`, DNS resolves to the right LB IP — but no traffic flows. `curl` hangs or returns connection reset. envoy is up but has no listener bound.
+**Symptom**: HTTPRoutes attach cleanly, status shows `Accepted=True`, DNS resolves to the right LB IP — but no traffic flows. `curl` hangs or returns connection reset. Envoy is up but has no listener bound.
 
 **Probe**:
 
 ```sh
-kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ACCEPTED:.status.conditions[?(@.type=="Accepted")].status,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
+mise exec -- kubectl get gateway -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,ACCEPTED:.status.conditions[?(@.type=="Accepted")].status,PROGRAMMED:.status.conditions[?(@.type=="Programmed")].status'
 ```
 
 Any `Programmed=False` (or missing) row is a silent outage.
 
 ```sh
-kubectl describe gateway -n <ns> <name>
+mise exec -- kubectl describe gateway -n <ns> <name>
 # Look for: listener TLS secret missing, port conflict, cert not Ready
-kubectl -n envoy-gateway-system get pods
-kubectl -n envoy-gateway-system logs -l app.kubernetes.io/name=gateway-helm --tail=50
+mise exec -- kubectl -n network get pods -l app.kubernetes.io/instance=envoy-gateway
+mise exec -- kubectl -n network logs -l app.kubernetes.io/name=gateway-helm --tail=50
 ```
 
-**Fix path**: verify the referenced TLS Secret exists and has `tls.crt`/`tls.key`; verify no other Gateway claims the same listener port. If the controller pod is crash-looping, read its logs first. Full detail: [layer-5-platform](layer-5-platform.md).
+**Fix path**: verify the referenced TLS Secret (`${SECRET_DOMAIN/./-}-production-tls`) exists and has `tls.crt`/`tls.key`; verify no other Gateway claims the same listener port. If the controller pod is crash-looping, read its logs first. Full detail: [layer-5-platform](layer-5-platform.md).
 
 ---
 
-## 4. Cloudflared tunnel not registered
+## 4. Cloudflare tunnel not registered
 
-**Symptom**: `cloudflared` pod is `Running` and `Ready=True`, but external traffic never reaches the cluster. Cloudflare dashboard shows the tunnel as degraded or disconnected. Commit `42822fc3` just fixed this class (QUIC→HTTP/2) — expect regressions when the upstream daemon is bumped.
+**Symptom**: `cloudflare-tunnel` pod is `Running` and `Ready=True`, but external traffic never reaches the cluster. Cloudflare dashboard shows the tunnel as degraded or disconnected. Anton forces HTTP/2 over TCP/7844 (`TUNNEL_TRANSPORT_PROTOCOL=http2`) because UDP/7844 QUIC egress is blocked — watch for regressions after chart or image bumps.
 
 **Probe**:
 
 ```sh
-kubectl -n network get pods -l app.kubernetes.io/name=cloudflared
-kubectl -n network logs -l app.kubernetes.io/name=cloudflared --tail=50 | \
+mise exec -- kubectl -n network get pods -l app.kubernetes.io/name=cloudflare-tunnel
+mise exec -- kubectl -n network logs deploy/cloudflare-tunnel --tail=50 | \
   grep -Ei 'Registered tunnel connection|ERR|connection refused|QUIC|http2'
 ```
 
@@ -90,10 +90,10 @@ kubectl -n network logs -l app.kubernetes.io/name=cloudflared --tail=50 | \
 
 **Failure patterns**:
 - Only `ERR` lines and no registration → token expired → `rotate-credential`
-- `QUIC` errors only → transport blocked on egress (UDP/7844); confirm HTTP/2 workaround still in the Helm values
+- `QUIC` errors only → transport blocked on egress (UDP/7844); confirm HTTP/2 workaround still in `kubernetes/apps/network/cloudflare-tunnel/app/helmrelease.yaml`
 - Pod restarting every few minutes → usually a Helm values regression after a chart bump
 
-**Fix path**: `rotate-credential` for token; check/restore HTTP/2 transport in the cloudflared HelmRelease values. Full detail: [layer-5-platform](layer-5-platform.md).
+**Fix path**: `rotate-credential` for token; check/restore HTTP/2 transport in the `cloudflare-tunnel` HelmRelease values. Full detail: [layer-5-platform](layer-5-platform.md).
 
 ---
 

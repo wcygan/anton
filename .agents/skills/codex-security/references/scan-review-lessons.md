@@ -73,9 +73,9 @@ fresh extraction directories so older files do not contaminate a new snapshot.
   policies and host-network/node-origin exceptions. Selector fixtures explain
   intended semantics; they do not reproduce packet enforcement.
 - Enumerate current public backends across namespaces before restricting edge
-  traffic. Anton's source tree can omit externally owned applications such as
-  sample-site-d. Account for DNS, origin listener ports, xDS, probes, metrics, and
-  effective provider configuration. The
+  traffic. Anton's public source tree can omit externally owned applications
+  synced via `flux-system/auxiliary`. Account for DNS, origin listener ports,
+  xDS, probes, metrics, and effective provider configuration. The
   [proposal guide](../../../../.codex-security/proposals/README.md) records the
   staged rollout; recheck its dated inventory before use.
 - Prefer a narrow destination ingress repair when it addresses the confirmed

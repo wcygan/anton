@@ -19,7 +19,7 @@ Stop when: the Talos layer is classified as healthy, degraded, or blocked by con
 1. Read `talos/AGENTS.md`.
 2. Pick the relevant reference:
    - `references/health.md` for node, etcd, service, and control-plane health.
-   - `references/disks.md` for install disks, NVMe, volumes, and Longhorn disk inputs.
+   - `references/disks.md` for install disks, NVMe health, and system volumes.
    - `references/network.md` for interfaces, routes, bonds, VIP, DNS, MTU, and reachability.
 3. Run read-only checks only.
 4. Return a ranked finding list with command evidence and the next safe handoff.

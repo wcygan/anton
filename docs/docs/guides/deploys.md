@@ -19,7 +19,7 @@ flowchart TB
 ## How a commit reaches the cluster
 
 1. A commit lands on `main`: a direct push, a merged pull request, or a Renovate automerge.
-2. The Deploy Gate workflow runs two checks on it. **Contracts** runs the full suite, `task contracts:validate`. **Render** uses flux-local to build every Kustomization and template every HelmRelease.
+2. The Deploy Gate workflow runs two checks on it. **Contracts** runs the full suite, `mise exec -- task contracts:validate`. **Render** uses flux-local to build every Kustomization and template every HelmRelease.
 3. When both pass, **Promote** fast-forwards `deploy` to that commit. A newer commit that passes first carries older ones with it, and `deploy` never moves backward.
 4. GitHub's push webhook makes Flux fetch `deploy` immediately. Without it, Flux polls every minute.
 
@@ -33,7 +33,7 @@ Install the pre-push hook once per clone. One installation covers every worktree
 mise exec -- task hooks:install
 ```
 
-On each push, the hook checks out every pushed commit into a throwaway worktree and runs `task contracts:fast`, the static validators, in a few seconds. Uncommitted files cannot change the result. A failure stops the push before the commit becomes public history. `git push --no-verify` skips the hook; the gate still runs the full suite.
+On each push, the hook checks out every pushed commit into a throwaway worktree and runs `mise exec -- task contracts:fast`, the static validators, in a few seconds. Uncommitted files cannot change the result. A failure stops the push before the commit becomes public history. `git push --no-verify` skips the hook; the gate still runs the full suite.
 
 Run the full suite on its own and read its exit status. Piped into `tail` or `head`, it reports the pipe's status instead of the suite's:
 
@@ -66,17 +66,17 @@ Each journey exits 0 when it passes, 3 while the commit is still on its way, and
 
 ## When the gate fails
 
-1. Open the failed run from `task deploy:status` and read the first failing check.
+1. Open the failed run from `mise exec -- task deploy:status` and read the first failing check.
 2. Fix it with a new commit on `main`. Once that commit passes, `deploy` moves forward past everything in between.
 3. If the failure was a flake, re-run the failed jobs from the run page, or validate the current tip of `main` again:
 
    ```sh
-   gh workflow run deploy-gate.yaml --ref main
+   mise exec -- gh workflow run deploy-gate.yaml --ref main
    ```
 
 Do not force a Flux reconcile for a commit the gate has not promoted. Flux is not behind; the commit is not deployable yet.
 
-GitHub notifies whoever pushed a failing commit. Renovate's automerged commits notify nobody, so their failures show up only in `task deploy:status` or in the next person's failed run.
+GitHub notifies whoever pushed a failing commit. Renovate's automerged commits notify nobody, so their failures show up only in `mise exec -- task deploy:status` or in the next person's failed run.
 
 ## Renovate
 

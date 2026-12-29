@@ -38,13 +38,13 @@ stringData:
 After editing:
 
 ```sh
-SOPS_AGE_KEY_FILE=./age.key sops -e -i kubernetes/apps/<ns>/<app>/app/secret.sops.yaml
+SOPS_AGE_KEY_FILE=./age.key mise exec -- sops -e -i kubernetes/apps/<ns>/<app>/app/secret.sops.yaml
 ```
 
 Verify encryption status:
 
 ```sh
-SOPS_AGE_KEY_FILE=./age.key sops filestatus kubernetes/apps/<ns>/<app>/app/secret.sops.yaml
+SOPS_AGE_KEY_FILE=./age.key mise exec -- sops filestatus kubernetes/apps/<ns>/<app>/app/secret.sops.yaml
 # expect: encrypted
 ```
 
@@ -148,7 +148,7 @@ mise exec -- kubectl describe externalsecret -n <ns> my-app-credentials
 `kubernetes/components/sops/cluster-secrets.sops.yaml` is a SOPS Secret named `cluster-secrets` that holds the variables every `ks.yaml` substitutes from. Edit with `sops`, never in plaintext:
 
 ```sh
-SOPS_AGE_KEY_FILE=./age.key sops kubernetes/components/sops/cluster-secrets.sops.yaml
+SOPS_AGE_KEY_FILE=./age.key mise exec -- sops kubernetes/components/sops/cluster-secrets.sops.yaml
 ```
 
 `sops <file>` decrypts on open and re-encrypts on save automatically, so no extra step is needed — just save in the editor and commit. Apps using new keys will pick them up at the next Flux reconcile.

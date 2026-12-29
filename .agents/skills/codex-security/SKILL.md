@@ -70,7 +70,7 @@ Check actual action SHAs and image digests for supply-chain findings.
 Keep SOPS encrypted. Never read or copy operator credentials or Secret values.
 Treat generated findings as sensitive.
 
-For prior finding dispositions and open follow-ups, use QMD's `anton-context`
+For prior finding dispositions and open follow-ups, use QMD's `anton-docs`
 collection and retrieve the source record. Start with the
 [September remediation record](../../../docs/docs/records/security-and-credential-delivery.md).
 Historical records are leads; recheck current source and applied state before

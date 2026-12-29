@@ -69,7 +69,7 @@ $TALOS -n "$K8S1" usage /var/lib/kubelet               # kubelet pod volumes
 The `EPHEMERAL` partition holds `/var` and is the most common culprit for disk pressure. Top three causes:
 
 1. **Runaway container images** under `/var/lib/containerd`. Kubelet image GC is controlled by `imageGCHighThresholdPercent` in the kubelet config — read via `get machineconfig`, do not edit from here.
-2. **Orphaned CSI volumes** under `/var/lib/kubelet/pods/*/volumes/`. Usually a sign that a stateful pod failed to clean up; fix at the app / Flux layer.
+2. **Pod ephemeral / `emptyDir` volumes** under `/var/lib/kubelet/pods/*/volumes/`. Anton currently runs with no persistent CSI driver (0 PVCs under ADR 0046), so growth here comes from ephemeral volumes or failed pod cleanup.
 3. **Log floods** from a crash-looping pod writing to `/var/log/pods/*`.
 
 When a node reports `DiskPressure` in `kubectl describe node`, this is where to look first.
@@ -83,16 +83,11 @@ mise exec -- kubectl get pods -A -o jsonpath='{..image}' | tr ' ' '\n' | sort -u
 
 Expect the number of unique images in-use to match roughly what `/var/lib/containerd` holds. A big divergence means old images are pinned; image GC needs a closer look (kubelet config, not this skill).
 
-## Rook / Ceph disks (future-proofing)
+## Secondary NVMe disks (unused baseline)
 
-The cluster previously ran Rook-Ceph and may again. When OSDs return:
-
-- Extra disks appear under `get disks` as `rbd*` entries (Ceph RBD clients) and as `loop` devices where bluestore is layered on files.
-- OSD-layer health belongs in a dedicated Rook/Ceph skill — not this one. This skill stops at the block device.
-
-Until Rook is back, the three nodes should each expose only their single install disk plus whatever `rbd` clients mount from an external target (none at present).
+Under ADR 0046, Longhorn and SeaweedFS were retired and the six secondary NVMe data disks across `k8s-1/2/3` were wiped and unmounted from Talos machine configs. `get disks` will still list the physical block devices alongside each node's install disk, while `get volumemountstatus` should show only the Talos system mounts (`EPHEMERAL` at `/var`, etc.) and no secondary data mounts. Re-using those disks requires a new ADR through `cluster-intake`.
 
 ## Docs — WebFetch when unsure
 
-- `https://docs.siderolabs.com/talos/v1.12/learn-more/resources` — resource schemas (`Disks`, `DiscoveredVolumes`, `VolumeMountStatus`, `SystemDisk`)
-- `https://docs.siderolabs.com/talos/v1.12/talos-guides/install/` — install disk selection semantics
+- `https://docs.siderolabs.com/talos/v1.15/learn-more/resources` — resource schemas (`Disks`, `DiscoveredVolumes`, `VolumeMountStatus`, `SystemDisk`)
+- `https://docs.siderolabs.com/talos/v1.15/talos-guides/install/` — install disk selection semantics
