@@ -9,14 +9,14 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[2]
-VALID_MANIFEST = REPO / "kubernetes" / "apps" / "observability" / "loki" / "app" / "helmrelease.yaml"
+VALID_MANIFEST = REPO / "kubernetes" / "apps" / "kube-system" / "reloader" / "app" / "helmrelease.yaml"
 
 
 class FluxHookAdapterTests(unittest.TestCase):
     def test_codex_adapter(self) -> None:
         patch = (
             "*** Begin Patch\n"
-            "*** Update File: kubernetes/apps/observability/loki/app/helmrelease.yaml\n"
+            "*** Update File: kubernetes/apps/kube-system/reloader/app/helmrelease.yaml\n"
             "@@\n-kind: HelmRelease\n+kind: HelmRelease\n"
             "*** End Patch\n"
         )

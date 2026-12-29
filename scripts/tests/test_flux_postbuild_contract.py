@@ -78,8 +78,6 @@ resources: []
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in MODULE.discover_configmap_roots()],
             [
-                "kubernetes/apps/observability/loki/app",
-                "kubernetes/apps/registries/harbor-config/app",
                 "kubernetes/apps/storage/longhorn-maintenance/app",
                 "kubernetes/apps/storage/seaweedfs-config/app",
             ],
@@ -87,13 +85,11 @@ resources: []
 
     def test_discovers_every_current_postbuild_application_root(self) -> None:
         roots = MODULE.discover_postbuild_roots()
-        self.assertEqual(len(MODULE.discover_application_roots()), 40)
+        self.assertEqual(len(MODULE.discover_application_roots()), 30)
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in roots],
             [
                 "kubernetes/apps/cert-manager/cert-manager/app",
-                "kubernetes/apps/databases/cloudnative-pg/app",
-                "kubernetes/apps/databases/dragonfly-operator/app",
                 "kubernetes/apps/external-secrets/external-secrets/app",
                 "kubernetes/apps/external-secrets/onepassword-store/app",
                 "kubernetes/apps/flux-system/auxiliary/app",
@@ -111,13 +107,6 @@ resources: []
                 "kubernetes/apps/network/multus/app",
                 "kubernetes/apps/network/storage-vxlan/app",
                 "kubernetes/apps/network/whereabouts/app",
-                "kubernetes/apps/observability/kube-prometheus-stack/app",
-                "kubernetes/apps/observability/loki/app",
-                "kubernetes/apps/observability/ntfy/app",
-                "kubernetes/apps/observability/otel-collector/app",
-                "kubernetes/apps/observability/talos-log-sink/app",
-                "kubernetes/apps/registries/harbor/app",
-                "kubernetes/apps/registries/harbor-config/app",
                 "kubernetes/apps/storage/longhorn/app",
                 "kubernetes/apps/storage/longhorn-config/app",
                 "kubernetes/apps/storage/seaweedfs/app",

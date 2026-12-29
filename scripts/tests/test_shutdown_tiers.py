@@ -16,7 +16,6 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 KUBELET_PATCH = REPO / "talos/patches/global/machine-kubelet.yaml"
 PRIORITY_CLASSES = REPO / "kubernetes/apps/kube-system/priority-classes/app/priorityclasses.yaml"
-LOKI = REPO / "kubernetes/apps/observability/loki/app/helmrelease.yaml"
 SEAWEED = REPO / "kubernetes/apps/storage/seaweedfs-config/app/seaweed.yaml"
 
 LONGHORN_CRITICAL = 1_000_000_000
@@ -73,7 +72,6 @@ class ShutdownTierTests(unittest.TestCase):
     def test_tier_members_fit_their_budget(self):
         # The kubelet cuts a pod's grace period to its group's budget.
         members = {
-            "loki": documents(LOKI)[0]["spec"]["values"]["singleBinary"],
             "seaweedfs volume": documents(SEAWEED)[0]["spec"]["volume"],
         }
         for name, spec in members.items():

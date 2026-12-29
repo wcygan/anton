@@ -19,7 +19,7 @@ releases:
     chart: oci://mirror.gcr.io/envoyproxy/gateway-helm
     version: v1.9.2
 
-  - name: kube-prometheus-stack
+  - name: prometheus-operator-crds
     namespace: observability
-    chart: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
-    version: 92.14.1
+    chart: oci://ghcr.io/prometheus-community/charts/prometheus-operator-crds
+    version: 34.0.0

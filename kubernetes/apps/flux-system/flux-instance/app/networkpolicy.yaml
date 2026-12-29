@@ -23,17 +23,6 @@ spec:
         - port: 9292
           protocol: TCP
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: observability
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: prometheus
-              operator.prometheus.io/name: kube-prometheus-stack-prometheus
-      ports:
-        - port: 8080
-          protocol: TCP
-    - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/part-of: flux

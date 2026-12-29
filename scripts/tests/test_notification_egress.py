@@ -35,7 +35,7 @@ class NotificationEgressTests(unittest.TestCase):
         policy = read(APP / 'networkpolicy.yaml')
         self.assertEqual(policy['spec']['policyTypes'], ['Ingress'])
         self.assertEqual([r['ports'] for r in policy['spec']['ingress']], [
-            [{'port': 9292, 'protocol': 'TCP'}], [{'port': 8080, 'protocol': 'TCP'}], [{'port': 9090, 'protocol': 'TCP'}]])
+            [{'port': 9292, 'protocol': 'TCP'}], [{'port': 9090, 'protocol': 'TCP'}]])
 
     def test_flux_wiring_and_crd_dependency(self):
         self.assertIn('./notification-egress.yaml', read(APP / 'kustomization.yaml')['resources'])

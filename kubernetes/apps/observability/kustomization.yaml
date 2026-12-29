@@ -8,10 +8,4 @@ components:
 
 resources:
   - ./namespace.yaml
-  - ./kube-prometheus-stack/ks.yaml
-  - ./loki/ks.yaml
-  - ./ntfy/ks.yaml
-  - ./nvme-power-collector/ks.yaml
-  - ./otel-collector/ks.yaml
-  - ./smartctl-exporter/ks.yaml
-  - ./talos-log-sink/ks.yaml
+  - ./prometheus-operator-crds/ks.yaml

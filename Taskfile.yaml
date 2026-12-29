@@ -86,9 +86,7 @@ tasks:
       - python3 scripts/validate-documentation.py
       - python3 scripts/validate-flux-contract.py
       - python3 scripts/validate-flux-postbuild-contract.py
-      - python3 scripts/validate-log-contract.py
       - python3 scripts/validate-storage-contract.py
-      - python3 scripts/validate-spark-runtime-contract.py
       - python3 scripts/validate-external-secret-contract.py
       - python3 scripts/validate-target-contract.py
     preconditions:
