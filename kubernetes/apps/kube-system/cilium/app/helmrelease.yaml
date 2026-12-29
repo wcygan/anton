@@ -63,7 +63,7 @@ spec:
         auto:
           enabled: true
           method: cronJob
-          certValidityDuration: 1095
+          certValidityDuration: 365
       relay:
         enabled: true
         rollOutPods: true
