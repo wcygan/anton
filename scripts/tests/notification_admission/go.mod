@@ -3,7 +3,7 @@ module anton.local/notification-admission-tests
 go 1.27.0
 
 require (
-	github.com/google/cel-go v0.26.0
+	github.com/google/cel-go v0.30.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/apiserver v0.38.0
