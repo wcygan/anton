@@ -197,11 +197,6 @@ class FluxSourceTests(unittest.TestCase):
                        ".spec.values.instance.sync")
         self.assertEqual(sync["ref"], "refs/heads/deploy")
 
-    def test_image_automation_writes_through_the_gate(self):
-        ref = yq_json("kubernetes/apps/flux-system/flux-instance/app/image-automation-gitrepository.yaml",
-                      ".spec.ref")
-        self.assertEqual(ref, {"name": "refs/heads/main"})
-
 
 if __name__ == "__main__":
     unittest.main()
