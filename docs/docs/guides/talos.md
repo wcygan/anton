@@ -18,7 +18,7 @@ Generating and reviewing config does not apply it. Applying is a separate, separ
 
 `talosVersion` selects the installed OS image and configuration pin in `talos/talenv.yaml`. Upstream `talhelper` was archived at `v3.1.17` (max Talos `v1.14`), so Talos `v1.15.0` and Kubernetes `v1.38.0` upgrades run directly through `talosctl` against configs validated with `talosctl validate --mode metal`. Future machine-config generation changes should migrate from `talhelper` to native `talosctl` templating ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)).
 
-When using `talhelper 3.1.17` on legacy v1.14 configs, note that it does not copy `additionalApiServerCertSans` into `KubeAPIServerConfig` (set `certExtraSANs` explicitly in `talos/patches/controller/cluster.yaml`), and `task talos:generate-config` rewrites the generated `KubeEtcdEncryptionConfig` key name and `identity` fallback.
+When using `talhelper 3.1.17` on legacy v1.14 configs, note that it does not copy `additionalApiServerCertSans` into `KubeAPIServerConfig` (set `certExtraSANs` explicitly in `talos/patches/controller/cluster.yaml`), and `mise exec -- task talos:generate-config` rewrites the generated `KubeEtcdEncryptionConfig` key name and `identity` fallback.
 
 ## Choose a target
 
@@ -91,7 +91,7 @@ before closing a cooling investigation.
 
 ## Shutdown order
 
-Since the December 2026 minimal-cluster reset ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton no longer runs custom storage `PriorityClass` tiers or in-cluster CSI volumes; standard Kubernetes `system-cluster-critical` and `system-node-critical` classes remain for core platform services. Planned node upgrades drain workloads gracefully through `task drain:node` (relocating the Tailscale API proxy pod off the target first) before calling `talosctl upgrade`.
+Since the December 2026 minimal-cluster reset ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton no longer runs custom storage `PriorityClass` tiers or in-cluster CSI volumes; standard Kubernetes `system-cluster-critical` and `system-node-critical` classes remain for core platform services. Planned node upgrades drain workloads gracefully through `mise exec -- task drain:node` (relocating the Tailscale API proxy pod off the target first) before calling `talosctl upgrade`.
 
 ## Changing a node
 
