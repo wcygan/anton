@@ -4,6 +4,10 @@ title: Kubernetes logs
 
 # Kubernetes logs
 
+:::info Retired in December 2026
+The OpenTelemetry Collector and Loki logging stack were retired in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). Inspect pod logs directly with `kubectl logs`. This guide is retained for historical reference and redirect stability only; re-adopting log aggregation requires a new ADR.
+:::
+
 The OpenTelemetry Collector reads container logs on every node and sends them to Loki. You query them in Grafana; Loki itself is internal only. Metrics live separately in Prometheus.
 
 Loki runs the stock 3.7.9 release as a single monolithic instance. Its WAL is enabled and flushes on shutdown, and it keeps chunks in SeaweedFS. Under [ADR 0044](../decisions/0044-use-stock-shared-s3-with-planned-downtime.md), occasional log loss during crashes or planned maintenance is accepted, so logs are best-effort diagnostics, not an audit trail.

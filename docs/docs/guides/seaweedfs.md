@@ -4,6 +4,10 @@ title: SeaweedFS object storage
 
 # SeaweedFS object storage
 
+:::info Retired in December 2026
+SeaweedFS was retired in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). This guide is retained for historical reference and redirect stability only; re-adopting in-cluster object storage requires a new ADR.
+:::
+
 SeaweedFS provides Anton's internal S3-compatible object storage, shared by applications, Harbor (image blobs), and Loki (log chunks). It is not published to the internet. Since the October 2026 cutover it runs unmodified upstream releases, and planned S3 downtime is an accepted cost ([ADR 0044](../decisions/0044-use-stock-shared-s3-with-planned-downtime.md)).
 
 ## Committed shape

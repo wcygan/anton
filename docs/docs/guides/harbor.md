@@ -4,6 +4,10 @@ title: Harbor registry
 
 # Harbor registry
 
+:::info Retired in December 2026
+Harbor was retired in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). Spegel remains installed as a peer container-layer cache. This guide is retained for historical reference and redirect stability only; re-adopting a private in-cluster registry requires a new ADR.
+:::
+
 Harbor is Anton's private OCI registry. Image blobs live in SeaweedFS. Workloads in the cluster pull through the internal registry service; operators browse and push through the private Tailscale ingress. That ingress is private, not public.
 
 Spegel is separate. It shares images that are already in nodes' local containerd stores and does not replace Harbor.

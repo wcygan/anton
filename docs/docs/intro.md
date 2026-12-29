@@ -8,7 +8,7 @@ import ClusterOverview from '@site/src/components/ClusterOverview';
 
 # Anton
 
-Anton is a three-node Kubernetes homelab running Talos Linux. It hosts public applications, private operator services, and time-boxed learning experiments. Flux applies what is committed to Git; these pages explain what the platform provides and how to operate it safely.
+Anton is a three-node Kubernetes homelab running Talos Linux on a minimal, template-aligned platform baseline ([ADR 0046](decisions/0046-reset-to-minimal-cluster-baseline.md)). Flux applies what is committed to Git through the deploy gate; these pages explain what the platform provides and how to operate it safely.
 
 <ClusterOverview />
 
@@ -22,7 +22,7 @@ Public requests reach applications through Cloudflare Tunnel. The cluster opens 
 | Understand how the pieces fit | [Architecture](overview/architecture.md) |
 | Check health or find a failure | [Routine operations](guides/operations.md) |
 | Connect from outside the LAN | [Remote access](guides/remote-access.md) |
-| Store data or debug a volume | [Storage](guides/storage.md) |
+| Deploy safely through CI | [Deploying changes](guides/deploys.md) |
 | Know why something was chosen | [Decisions](decisions/index.md) |
 | Learn from a past incident | [Records](records/index.md) |
 

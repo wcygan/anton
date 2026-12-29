@@ -9,6 +9,7 @@ Each record summarizes what was established during a dated window: what happened
 
 | Record | Period | About |
 | --- | --- | --- |
+| [Minimal cluster baseline reset](minimal-baseline-reset.md) | 2026-12 | Offloading public static sites, stripping to a minimal baseline, and upgrading to Talos 1.15 / Kubernetes 1.38 |
 | [Storage reliability, capacity, and backups](storage-reliability-and-capacity.md) | 2026-10 | Space reclamation, two-copy placement, the stock runtime cutover |
 | [Lakehouse and workflow experiments](lakehouse-retirement.md) | 2026-10 | Retiring Airflow, Spark, Trino, and Temporal |
 | [Operation contracts and agent workflows](operation-contracts-and-agent-workflows.md) | 2026-08 to 10 | Shared safety contracts and workflow lessons |

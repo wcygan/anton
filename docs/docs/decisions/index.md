@@ -24,6 +24,9 @@ flowchart LR
   A0034["0034"]:::control --> A0035["0035"]:::control --> A0036
   A0038["0038"]:::control --> A0039["0039"]:::control --> A0040["0040"]:::control
   A0037 -. "ended by" .-> A0040
+  A0044 -. "ended by" .-> A0046["0046"]:::control
+  A0032 -. "ended by" .-> A0046
+  A0042 -. "ended by" .-> A0046
 ```
 
 | Chain | Topic | Ends at |
@@ -84,3 +87,4 @@ flowchart LR
 | 0043 | [Keep two SeaweedFS copies for node maintenance](0043-keep-two-seaweedfs-copies-for-maintenance.md) | Superseded by [0044](0044-use-stock-shared-s3-with-planned-downtime.md) | 2026-10-19 |
 | 0044 | [Use stock shared S3 with planned downtime](0044-use-stock-shared-s3-with-planned-downtime.md) | Accepted | 2026-10-20 |
 | 0045 | [Deploy only commits that pass the deploy gate](0045-deploy-only-validated-commits.md) | Accepted | 2026-10-23 |
+| 0046 | [Reset Anton to a minimal cluster baseline](0046-reset-to-minimal-cluster-baseline.md) | Accepted | 2026-12-29 |

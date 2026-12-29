@@ -51,13 +51,13 @@ Then use the guide for that layer:
 | --- | --- |
 | Node not Ready, disk, interface, or etcd trouble | [Talos and node health](talos.md) |
 | Kustomization or HelmRelease not Ready | [Flux remediation](flux.md) |
-| Volume attach or storage network failure | [Storage](storage.md) |
-| Missing or delayed alerts | [Alert delivery](alerts.md) |
-| Missing logs | [Kubernetes logs](logging.md) |
+| Commit not yet promoted to `deploy` | [Deploying changes](deploys.md) |
+| Off-LAN kubectl or talosctl failure | [Remote access](remote-access.md) |
+| Route, DNS, certificate, or ExternalSecret failure | [Secrets and exposure](secrets-and-exposure.md) |
 
 ## Rebuild readiness
 
-`scripts/check-rebuild-prerequisites.py` audits, offline, whether committed sources describe a dependency-ordered rebuild. It never contacts the cluster or reads secrets. `PASS` means a declared source exists, and `UNKNOWN` means Git alone cannot prove availability. The current audit flags a possible cold-start cycle: a storage-network image is served from Harbor, which starts later. A clean audit is not a restore test. The [rebuildability reference](https://github.com/wcygan/anton/blob/main/.agents/skills/anton-cluster-health/references/cluster-rebuildability.md) includes a two-hour tabletop exercise.
+`scripts/check-rebuild-prerequisites.py` audits, offline, whether committed sources describe a dependency-ordered rebuild. It never contacts the cluster or reads secrets. `PASS` means a declared source exists, and `UNKNOWN` means Git alone cannot prove availability. A clean audit is not a restore test.
 
 ## Changing anything
 

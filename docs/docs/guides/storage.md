@@ -4,6 +4,10 @@ title: Block storage and the storage network
 
 # Block storage and the storage network
 
+:::info Retired in December 2026
+Longhorn, Multus, Whereabouts, and the storage VXLAN overlay were retired in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md), and Cilium now runs as exclusive CNI. This guide is retained for historical reference and redirect stability only; re-adopting in-cluster block storage requires a new ADR.
+:::
+
 Longhorn provides replicated block volumes for stateful workloads. Its replica and iSCSI traffic run on a dedicated storage network, apart from ordinary pod traffic. This guide covers both. For object storage, see [SeaweedFS](seaweedfs.md).
 
 ## How a volume reaches its replicas

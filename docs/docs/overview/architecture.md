@@ -16,7 +16,7 @@ flowchart TB
   end
   subgraph Steady["Steady state · Flux"]
     Flux["Flux"]:::control -->|reconciles| Platform["Platform services"]:::control
-    Platform -->|routes, storage, secrets| Apps["Workloads"]:::processing
+    Platform -->|routes, DNS, secrets| Apps["Workloads"]:::processing
   end
   Talos -->|runs Kubernetes| Core
   Core -->|starts| Flux
@@ -39,9 +39,8 @@ A merged change records intent. It proves nothing about the live cluster until t
 
 Workloads do not provision infrastructure directly. They declare what they need, and shared platform services supply it:
 
-- **Exposure:** an `HTTPRoute` on the internal or external gateway, or a Tailscale ingress. See [secrets and exposure](../guides/secrets-and-exposure.md).
-- **Storage:** a Longhorn PVC, a CloudNativePG database, or a SeaweedFS bucket declared in the shared storage configuration. See [data services](capabilities.md#data-services).
-- **Credentials:** an `ExternalSecret` that External Secrets Operator fills from 1Password.
-- **Visibility:** metrics scraped by Prometheus and container logs collected into Loki. See [operations and visibility](capabilities.md#operations-and-visibility).
+- **Exposure:** an `HTTPRoute` on the internal or external gateway (scoped to the primary domain), or a Tailscale ingress. See [secrets and exposure](../guides/secrets-and-exposure.md).
+- **Credentials:** an `ExternalSecret` that External Secrets Operator fills from 1Password, or SOPS-encrypted infrastructure secrets in Git.
+- **Image sharing and reloads:** Spegel caches pulled container layers across nodes, and Reloader restarts annotated workloads when a ConfigMap or Secret changes.
 
-Longhorn replica traffic runs on a separate storage network, apart from primary pod networking. The [storage guide](../guides/storage.md) describes that path.
+In December 2026 Anton retired its in-cluster storage, database, registry, secondary CNI, and observability stacks ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)). Cilium now runs as the exclusive CNI while the 10 Gbit SFP+ inter-node links remain available at the host layer.

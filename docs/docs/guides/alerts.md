@@ -4,6 +4,10 @@ title: Alert delivery
 
 # Alert delivery
 
+:::info Retired in December 2026
+`kube-prometheus-stack` (Prometheus, Alertmanager, Grafana) and self-hosted `ntfy` were retired in [ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md). This guide is retained for historical reference and redirect stability only; re-adopting an in-cluster alerting stack requires a new ADR.
+:::
+
 An alert passes through three stages before it reaches a phone. Each can fail on its own: a rule can fire correctly while delivery fails, so check the stages separately.
 
 ```mermaid
