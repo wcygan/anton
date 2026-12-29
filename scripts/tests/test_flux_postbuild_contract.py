@@ -79,13 +79,12 @@ resources: []
             [path.relative_to(REPO).as_posix() for path in MODULE.discover_configmap_roots()],
             [
                 "kubernetes/apps/storage/longhorn-maintenance/app",
-                "kubernetes/apps/storage/seaweedfs-config/app",
             ],
         )
 
     def test_discovers_every_current_postbuild_application_root(self) -> None:
         roots = MODULE.discover_postbuild_roots()
-        self.assertEqual(len(MODULE.discover_application_roots()), 30)
+        self.assertEqual(len(MODULE.discover_application_roots()), 28)
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in roots],
             [
@@ -109,8 +108,6 @@ resources: []
                 "kubernetes/apps/network/whereabouts/app",
                 "kubernetes/apps/storage/longhorn/app",
                 "kubernetes/apps/storage/longhorn-config/app",
-                "kubernetes/apps/storage/seaweedfs/app",
-                "kubernetes/apps/storage/seaweedfs-config/app",
             ],
         )
 
