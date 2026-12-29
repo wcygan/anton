@@ -67,12 +67,19 @@ tasks:
   generate-config:
     desc: Generate Talos configuration
     dir: '{{.TALOS_DIR}}'
-    cmd: talhelper genconfig
+    cmds:
+      - talhelper genconfig
+      # Work around talhelper 3.1.17 emitting key1 instead of Talos's legacy key2
+      # (and omitting identity fallback) in v1.14's KubeEtcdEncryptionConfig.
+      - |
+        for cfg in clusterconfig/kubernetes-*.yaml; do
+          yq -i '(select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[0].providers[0].secretbox.keys[0].name | select(. == "key1")) = "key2" | (select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[0].providers | select(all_c(has("identity") | not))) += [{"identity": {}}]' "$cfg"
+        done
     preconditions:
       - test -f {{.TALOS_DIR}}/talconfig.yaml
       - test -f {{.ROOT_DIR}}/.sops.yaml
       - test -f {{.SOPS_AGE_KEY_FILE}}
-      - which talhelper
+      - which talhelper yq
 
   apply-node:
     desc: Apply Talos config to a node [IP=required]
