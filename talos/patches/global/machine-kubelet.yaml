@@ -1,21 +1,25 @@
-machine:
-  kubelet:
-    extraConfig:
-      serializeImagePulls: false
-      # Reclaim unused cached images even when disk pressure is low.
-      imageMaximumGCAge: 168h
-      systemReserved:
-        cpu: 500m
-        memory: 2Gi
-      kubeReserved:
-        cpu: 500m
-        memory: 2Gi
-      evictionHard:
-        memory.available: 2Gi
-        nodefs.available: 10%
-        nodefs.inodesFree: 5%
-        imagefs.available: 15%
-        imagefs.inodesFree: 5%
-    nodeIP:
-      validSubnets:
-        - 192.168.1.0/24
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+  serializeImagePulls: false
+  # Reclaim unused cached images even when disk pressure is low.
+  imageMaximumGCAge: 168h
+  systemReserved:
+    cpu: 500m
+    memory: 2Gi
+  kubeReserved:
+    cpu: 500m
+    memory: 2Gi
+  evictionHard:
+    memory.available: 2Gi
+    nodefs.available: 10%
+    nodefs.inodesFree: 5%
+    imagefs.available: 15%
+    imagefs.inodesFree: 5%
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets:
+    - 192.168.1.0/24

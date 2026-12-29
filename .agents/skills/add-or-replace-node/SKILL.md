@@ -53,7 +53,7 @@ If anything is unhealthy, FIX FIRST.
          vip:
            ip: "192.168.1.101"   # ONLY for control plane nodes
    ```
-2. **Per-node patches (optional).** If this node needs anything different from the global/controller scope, create `talos/patches/<hostname>/<patch>.yaml`. talhelper picks them up automatically. Most nodes don't need this.
+2. **Per-node patches (optional).** If this node needs anything different from the global/controller scope, create `talos/patches/<hostname>/<patch>.yaml`. `scripts/talos-genconfig.py` discovers and applies them automatically. Most nodes don't need this.
 3. **Re-render machine configs:**
    ```sh
    task talos:generate-config
@@ -119,7 +119,7 @@ The simpler case: hardware died, replacement is identical-looking from the clust
 - **One node operation at a time.** No parallel `apply-node` or `reset` commands across multiple control planes.
 - **Schematic IDs are public** — safe to commit. Disk serials and MACs are also fine in git.
 - **Never run `task talos:reset`** during a replacement workflow. It is a destructive cluster-wide reset, not a per-node operation. The per-node reset is `talosctl ... reset` against a specific endpoint.
-- **Apply mode `auto` may reboot.** If you need to confirm the change is non-disruptive first, use `MODE=no-reboot`; talhelper rejects the apply if a reboot would be required.
+- **Apply mode `auto` may reboot.** If you need to confirm the change is non-disruptive first, use `MODE=no-reboot`; `talosctl apply-config` rejects the apply if a reboot would be required.
 
 ## Related skills
 

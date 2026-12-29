@@ -8,17 +8,15 @@ Talos nodes are immutable and managed only through their API. This guide covers 
 
 ## Where node configuration comes from
 
-The source of truth is `talos/talconfig.yaml`, `talos/talenv.yaml`, and the files in `talos/patches/`. Talhelper generates the machine configuration from them; never edit the generated files by hand. After changing a source file, regenerate and review the diff:
+The source of truth is `talos/talconfig.yaml`, `talos/talenv.yaml`, and the files in `talos/patches/`. `scripts/talos-genconfig.py` (invoked via `mise exec -- task talos:generate-config`) drives the pinned `talosctl` binary directly to generate and validate each node's machine configuration; never edit the generated files in `talos/clusterconfig/` by hand. After changing a source file, regenerate and validate:
 
 ```sh
 mise exec -- task talos:generate-config
 ```
 
-Generating and reviewing config does not apply it. Applying is a separate, separately approved step.
+Use `mise exec -- task talos:check-config` to generate and validate in a temporary directory without overwriting `talos/clusterconfig/`. Generating and reviewing config does not apply it. Applying is a separate, separately approved step.
 
-`talosVersion` selects the installed OS image and configuration pin in `talos/talenv.yaml`. Upstream `talhelper` was archived at `v3.1.17` (max Talos `v1.14`), so Talos `v1.15.0` and Kubernetes `v1.38.0` upgrades run directly through `talosctl` against configs validated with `talosctl validate --mode metal`. Future machine-config generation changes should migrate from `talhelper` to native `talosctl` templating ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)).
-
-When using `talhelper 3.1.17` on legacy v1.14 configs, note that it does not copy `additionalApiServerCertSans` into `KubeAPIServerConfig` (set `certExtraSANs` explicitly in `talos/patches/controller/cluster.yaml`), and `mise exec -- task talos:generate-config` rewrites the generated `KubeEtcdEncryptionConfig` key name and `identity` fallback.
+`talosVersion` selects the installed OS image and configuration pin in `talos/talenv.yaml`. `scripts/talos-genconfig.py` replaced archived `talhelper` (`v3.1.17`, max Talos `v1.14`), emits native Talos `v1.15+` typed configuration documents, keeps `KubeEtcdEncryptionConfig` pinned to `key3` with an `identity` fallback, and validates every generated config with `talosctl validate --mode metal` ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)).
 
 ## Choose a target
 

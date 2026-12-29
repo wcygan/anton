@@ -14,7 +14,7 @@ Stop when: generated config is refreshed when needed, validation output is captu
 - `talconfig.yaml`: cluster and per-node Talos source of truth.
 - `talenv.yaml`: non-secret Talos and Kubernetes version pins.
 - `talenv.sops.yaml` and `talsecret.sops.yaml`: encrypted Talos inputs.
-- `patches/`: global and controller patches applied by talhelper.
+- `patches/`: global, controller, worker, and optional per-node (`<hostname>/`) patches applied by `scripts/talos-genconfig.py`.
 - `clusterconfig/`: generated output and local talosconfig.
 
 ## Commands

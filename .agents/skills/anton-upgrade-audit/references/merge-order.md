@@ -44,7 +44,7 @@ How to turn a classified PR list into an actionable, batched merge plan. Invoked
 | Pattern | Why high-risk |
 |---|---|
 | kube-prometheus-stack jumping multiple majors | CRD schema changes, dashboards break, alerting rules move |
-| Helm CLI major bump (v3→v4) | Affects `helmfile`, `talhelper`, and bootstrap scripts — verify each still works |
+| Helm CLI major bump (v3→v4) | Affects `helmfile` and bootstrap scripts — verify each still works |
 | envoy-gateway / Gateway API minor+ | Gateway API is versioned independently; can break HTTPRoute attachment |
 | TypeScript / node-tooling majors | Only risky if something in this repo actually runs TS; check first |
 | cloudflared major | Tunnel protocol / config format can change — cross-check against the recent QUIC→HTTP/2 fix in commit `42822fc3` |

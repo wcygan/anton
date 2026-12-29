@@ -1,12 +1,19 @@
-cluster:
-  allowSchedulingOnControlPlanes: true
-  coreDNS:
-    disabled: true
-  etcd:
-    extraArgs:
-      listen-metrics-urls: http://0.0.0.0:2381
-    advertisedSubnets:
-      - 192.168.1.0/24
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  $patch: delete
+---
+apiVersion: v1alpha1
+kind: KubeCoreDNSConfig
+enabled: false
+---
+apiVersion: v1alpha1
+kind: EtcdMemberConfig
+extraArgs:
+  listen-metrics-urls: http://0.0.0.0:2381
+advertisedSubnets:
+  - 192.168.1.0/24
 ---
 apiVersion: v1alpha1
 kind: KubeAPIServerConfig

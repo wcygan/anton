@@ -9,7 +9,7 @@ Anton has three ownership layers. Talos owns the machines, a one-time bootstrap 
 ```mermaid
 flowchart TB
   subgraph Machines["Talos layer"]
-    Inputs[("Talhelper inputs")]:::storage -->|generates machine config| Talos["Three Talos nodes"]:::control
+    Inputs[("Talos config inputs")]:::storage -->|generates machine config| Talos["Three Talos nodes"]:::control
   end
   subgraph Start["Bootstrap · helmfile"]
     Core["Cilium, CoreDNS, Spegel, cert-manager, Flux"]:::control

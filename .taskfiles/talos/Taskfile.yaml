@@ -65,69 +65,103 @@ tasks:
       - which python3 kubectl talosctl
 
   generate-config:
-    desc: Generate Talos configuration
-    dir: '{{.TALOS_DIR}}'
-    cmds:
-      - talhelper genconfig
-      # Work around talhelper 3.1.17 emitting key1 instead of our rotated key3
-      # (and omitting identity fallback) in KubeEtcdEncryptionConfig.
-      - |
-        for cfg in clusterconfig/kubernetes-*.yaml; do
-          yq -i '(select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[0].providers[0].secretbox.keys[0].name | select(. == "key1" or . == "key2")) = "key3" | (select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[0].providers | select(all_c(has("identity") | not))) += [{"identity": {}}]' "$cfg"
-        done
+    desc: Generate and validate Talos configuration
+    dir: '{{.ROOT_DIR}}'
+    cmd: env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
     preconditions:
       - test -f {{.TALOS_DIR}}/talconfig.yaml
+      - test -f {{.TALOS_DIR}}/talsecret.sops.yaml
       - test -f {{.ROOT_DIR}}/.sops.yaml
       - test -f {{.SOPS_AGE_KEY_FILE}}
-      - which talhelper yq
+      - which uv talosctl sops yq
+
+  check-config:
+    desc: Generate and validate Talos configuration without writing clusterconfig/
+    dir: '{{.ROOT_DIR}}'
+    cmd: env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py --check
+    preconditions:
+      - test -f {{.TALOS_DIR}}/talconfig.yaml
+      - test -f {{.TALOS_DIR}}/talsecret.sops.yaml
+      - test -f {{.ROOT_DIR}}/.sops.yaml
+      - test -f {{.SOPS_AGE_KEY_FILE}}
+      - which uv talosctl sops yq
 
   apply-node:
     desc: Apply Talos config to a node [IP=required]
     dir: '{{.TALOS_DIR}}'
-    cmd: talhelper gencommand apply --node {{.IP}} --extra-flags '--mode={{.MODE}}' | bash
+    cmd: >-
+      talosctl --talosconfig {{.TALOSCONFIG}}
+      --nodes {{.IP}}
+      apply-config --mode={{.MODE}}
+      --file {{.TALOS_DIR}}/clusterconfig/{{.CLUSTER_NAME}}-{{.HOSTNAME}}.yaml
     vars:
       MODE: '{{.MODE | default "auto"}}'
+      CLUSTER_NAME:
+        sh: yq -e '.clusterName' {{.TALOS_DIR}}/talconfig.yaml
+      HOSTNAME:
+        sh: yq -e '.nodes[] | select(.ipAddress == "{{.IP}}" or .hostname == "{{.IP}}") | .hostname' {{.TALOS_DIR}}/talconfig.yaml
     requires:
       vars: [IP]
     preconditions:
+      - test -f {{.TALOS_DIR}}/clusterconfig/{{.CLUSTER_NAME}}-{{.HOSTNAME}}.yaml
       - talosctl --nodes {{.IP}} get machineconfig
       - talosctl config info
       - test -f {{.TALOSCONFIG}}
-      - which talhelper talosctl yq
+      - which talosctl yq
 
   upgrade-node:
     desc: Upgrade Talos on a single node [IP=required]
     dir: '{{.TALOS_DIR}}'
-    cmd: talhelper gencommand upgrade --node {{.IP}} --extra-flags "--image='{{.TALOS_IMAGE}}:{{.TALOS_VERSION}}' --timeout=10m" | bash
+    cmd: >-
+      talosctl --talosconfig {{.TALOSCONFIG}}
+      --nodes {{.IP}}
+      upgrade --image='{{.TALOS_IMAGE}}:{{.TALOS_VERSION}}' --timeout=15m
     vars:
       TALOS_IMAGE:
-        sh: yq '.nodes[] | select(.ipAddress == "{{.IP}}") | .talosImageURL' {{.TALOS_DIR}}/talconfig.yaml
+        sh: yq -e '.nodes[] | select(.ipAddress == "{{.IP}}" or .hostname == "{{.IP}}") | .talosImageURL' {{.TALOS_DIR}}/talconfig.yaml
       TALOS_VERSION:
-        sh: yq '.talosVersion' {{.TALOS_DIR}}/talenv.yaml
+        sh: yq -e '.talosVersion' {{.TALOS_DIR}}/talenv.yaml
     requires:
       vars: [IP]
     preconditions:
       - talosctl --nodes {{.IP}} get machineconfig
       - talosctl config info
       - test -f {{.TALOSCONFIG}}
-      - which kubectl talhelper talosctl yq
+      - which kubectl talosctl yq
 
   upgrade-k8s:
     desc: Upgrade Kubernetes
     dir: '{{.TALOS_DIR}}'
-    cmd: talhelper gencommand upgrade-k8s --extra-flags "--to '{{.KUBERNETES_VERSION}}'" | bash
+    cmd: >-
+      talosctl --talosconfig {{.TALOSCONFIG}}
+      --nodes {{.TARGET_NODE}}
+      upgrade-k8s --to '{{.KUBERNETES_VERSION}}' --with-docs=false --with-examples=false
     vars:
       KUBERNETES_VERSION:
-        sh: yq '.kubernetesVersion' {{.TALOS_DIR}}/talenv.yaml
+        sh: yq -e '.kubernetesVersion' {{.TALOS_DIR}}/talenv.yaml
+      TARGET_NODE:
+        sh: >-
+          if [ -n "{{.NODE}}" ]; then
+            printf '%s\n' "{{.NODE}}"
+          else
+            yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' {{.TALOS_DIR}}/talconfig.yaml
+          fi
     preconditions:
       - talosctl config info
       - test -f {{.TALOSCONFIG}}
-      - which talhelper talosctl yq
+      - which talosctl yq
 
   reset:
     desc: Resets nodes back to maintenance mode
     dir: '{{.TALOS_DIR}}'
     prompt: This will destroy your cluster and reset the nodes back to maintenance mode... continue?
-    cmd: talhelper gencommand reset --extra-flags="--reboot {{- if eq .CLI_FORCE false }} --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL{{ end }} --graceful=false --wait=false" | bash
+    cmd: >-
+      talosctl --talosconfig {{.TALOSCONFIG}}
+      --nodes {{.ALL_NODES}}
+      reset --reboot {{- if eq .CLI_FORCE false }} --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL{{ end }} --graceful=false --wait=false
+    vars:
+      ALL_NODES:
+        sh: yq -e '[.nodes[].ipAddress] | join(",")' {{.TALOS_DIR}}/talconfig.yaml
     preconditions:
-      - which talhelper
+      - test -f {{.TALOSCONFIG}}
+      - which talosctl yq

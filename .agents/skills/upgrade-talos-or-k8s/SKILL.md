@@ -143,8 +143,8 @@ If a gate fails, follow [Stop and roll back](#stop-and-roll-back). Do not move t
 
 ## Workflow B — Kubernetes version bump
 
-For bumping `kubernetesVersion`. Talhelper generates the command; `talosctl`
-performs the rolling upgrade across all nodes.
+For bumping `kubernetesVersion`. `task talos:upgrade-k8s` invokes `talosctl`
+directly to perform the rolling upgrade across all nodes.
 
 1. **Bump the pin** in `talos/talenv.yaml`:
    ```yaml
@@ -162,7 +162,7 @@ performs the rolling upgrade across all nodes.
    ```sh
    task talos:upgrade-k8s
    ```
-   Under the hood: `talhelper gencommand upgrade-k8s --extra-flags "--to '<version>'" | bash`.
+   Under the hood: `talosctl --talosconfig <path> --nodes <first-cp> upgrade-k8s --to '<version>' --with-docs=false --with-examples=false`.
    `talosctl` checks compatibility and removed flags/APIs, then updates each
    control-plane component serially, waiting for its pod to recover before the
    next node. Kubelets follow, control planes before workers. A failed recovery

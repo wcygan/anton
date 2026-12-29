@@ -7,16 +7,24 @@ tasks:
     desc: Bootstrap the Talos cluster
     dir: '{{.TALOS_DIR}}'
     cmds:
-      - '[ -f talsecret.sops.yaml ] || talhelper gensecret | sops --filename-override talos/talsecret.sops.yaml --encrypt /dev/stdin > talsecret.sops.yaml'
-      - talhelper genconfig
-      - talhelper gencommand apply --extra-flags="--insecure" | bash
-      - until talhelper gencommand bootstrap | bash; do sleep 10; done
-      - until talhelper gencommand kubeconfig --extra-flags="{{.ROOT_DIR}} --force" | bash; do sleep 10; done
+      - '[ -f talsecret.sops.yaml ] || talosctl gen secrets -o - | sops --filename-override talos/talsecret.sops.yaml --encrypt /dev/stdin > talsecret.sops.yaml'
+      - env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
+      - |
+        cluster_name=$(yq -e '.clusterName' talconfig.yaml)
+        while IFS=$'\t' read -r hostname ip; do
+          talosctl apply-config --insecure --nodes "$ip" --file "clusterconfig/${cluster_name}-${hostname}.yaml"
+        done < <(yq -e '.nodes[] | [.hostname, .ipAddress] | @tsv' talconfig.yaml)
+      - |
+        first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
+        until talosctl --talosconfig {{.TALOSCONFIG}} --nodes "$first_cp" --endpoints "$first_cp" bootstrap; do sleep 10; done
+      - |
+        first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
+        until talosctl --talosconfig {{.TALOSCONFIG}} --nodes "$first_cp" --endpoints "$first_cp" kubeconfig {{.ROOT_DIR}} --force; do sleep 10; done
     preconditions:
       - test -f {{.ROOT_DIR}}/.sops.yaml
       - test -f {{.SOPS_AGE_KEY_FILE}}
       - test -f {{.TALOS_DIR}}/talconfig.yaml
-      - which talhelper talosctl sops
+      - which uv talosctl sops yq
 
   apps:
     desc: Bootstrap apps into the Talos cluster

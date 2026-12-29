@@ -12,7 +12,7 @@ Stop when: the read-only question has an evidence-backed answer, or the authoriz
 
 ## Repo Model
 
-Anton is a hand-edited Talos + Flux cluster. `kubernetes/`, `talos/`, and `bootstrap/` are committed directly; there is no repository render step. Talos machine configs are generated from `talos/talconfig.yaml` plus `talos/talenv.yaml` with talhelper. After bootstrap, Flux renders and applies the committed desired state.
+Anton is a hand-edited Talos + Flux cluster. `kubernetes/`, `talos/`, and `bootstrap/` are committed directly; there is no repository render step. Talos machine configs are generated from `talos/talconfig.yaml` plus `talos/talenv.yaml` with `scripts/talos-genconfig.py` (`mise exec -- task talos:generate-config`). After bootstrap, Flux renders and applies the committed desired state.
 
 ## Agent skills
 
