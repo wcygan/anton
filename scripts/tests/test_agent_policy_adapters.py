@@ -366,6 +366,132 @@ class AgentPolicyAdapterTests(unittest.TestCase):
             self.assertEqual(claude.returncode, 2, claude.stderr)
             self.assertEqual(codex.returncode, 2, codex.stderr)
 
+    def test_allows_read_only_secret_listing_for_both_adapters(self) -> None:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "kubectl get secret app-secret -n default"},
+            "cwd": str(REPO),
+        }
+        claude = run_hook(CLAUDE / "guard_secret_leak.py", payload)
+        codex = run_hook(CODEX, payload, "pre")
+        self.assertEqual(claude.returncode, 0, claude.stderr)
+        self.assertEqual(codex.returncode, 0, codex.stderr)
+
+    def test_cluster_mutation_fails_closed_without_expected_context(self) -> None:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "kubectl -n network port-forward svc/envoy-internal 8443:443"},
+            "cwd": str(REPO),
+        }
+        env = {"ANTON_KUBE_CONTEXT": "definitely-not-the-current-context"}
+        for path, args in ((CLAUDE / "guard_k8s_context.py", ()), (CODEX, ("pre",))):
+            result = run_hook(path, payload, *args, env=env)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("context", result.stderr)
+
+    def test_cluster_preflight_resolves_repo_root_from_subdirectory(self) -> None:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "kubectl apply -f app.yaml"},
+            "cwd": str(REPO / "scripts"),
+        }
+        env = {"ANTON_KUBE_CONTEXT": "definitely-not-the-current-context"}
+        result = run_hook(CODEX, payload, "pre", env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("context", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_destructive_approval_does_not_bypass_context_preflight(self) -> None:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "ANTON_DESTRUCTIVE_OK=1 talosctl reset"},
+            "cwd": str(REPO),
+        }
+        env = {"ANTON_TALOS_CONTEXT": "definitely-not-the-current-context"}
+        result = run_hook(CODEX, payload, "pre", env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("context", result.stderr)
+
+    def test_codex_subdirectory_patch_resolves_against_event_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".codex").mkdir()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            scripts.joinpath("cluster-targets.json").write_text("{}\n", encoding="utf-8")
+            secret = root / "kubernetes" / "apps" / "x" / "secret.sops.yaml"
+            secret.parent.mkdir(parents=True)
+            secret.write_text("data:\n  password: ENC[AES256,data]\nsops: {}\n", encoding="utf-8")
+            patch = (
+                "*** Begin Patch\n"
+                "*** Update File: ../kubernetes/apps/x/secret.sops.yaml\n"
+                "@@\n-data: {}\n+data: {}\n"
+                "*** End Patch\n"
+            )
+            payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(scripts)}
+            result = run_hook(CODEX, payload, "pre")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("SOPS-encrypted", result.stderr)
+
+    def test_codex_subdirectory_post_validation_uses_repo_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".codex").mkdir()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            scripts.joinpath("cluster-targets.json").write_text("{}\n", encoding="utf-8")
+            plan = root / "docs" / "operations" / "platform-work" / "plans" / "0001-test.md"
+            plan.parent.mkdir(parents=True)
+            plan.write_text("---\nstatus: mystery\n---\n", encoding="utf-8")
+            patch = (
+                "*** Begin Patch\n"
+                "*** Update File: ../docs/operations/platform-work/plans/0001-test.md\n"
+                "@@\n-status: draft\n+status: mystery\n"
+                "*** End Patch\n"
+            )
+            payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(scripts)}
+            result = run_hook(CODEX, payload, "post")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("invalid status", result.stderr)
+
+    def test_codex_blocks_incomplete_flux_app_and_allows_namespace_kustomization(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "kubernetes" / "apps" / "default" / "demo" / "app"
+            app.mkdir(parents=True)
+            (app / "helmrelease.yaml").write_text(
+                "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\n",
+                encoding="utf-8",
+            )
+            patch = (
+                "*** Begin Patch\n"
+                "*** Update File: kubernetes/apps/default/demo/app/helmrelease.yaml\n"
+                "@@\n-kind: HelmRelease\n+kind: HelmRelease\n"
+                "*** End Patch\n"
+            )
+            payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(root)}
+            result = run_hook(CODEX, payload, "post")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("required Flux application file is missing", result.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            namespace = root / "kubernetes" / "apps" / "default"
+            namespace.mkdir(parents=True)
+            (namespace / "kustomization.yaml").write_text(
+                "---\nresources:\n  - ./namespace.yaml\n",
+                encoding="utf-8",
+            )
+            patch = (
+                "*** Begin Patch\n"
+                "*** Update File: kubernetes/apps/default/kustomization.yaml\n"
+                "@@\n resources:\n   - ./namespace.yaml\n+  - ./demo/ks.yaml\n"
+                "*** End Patch\n"
+            )
+            payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(root)}
+            result = run_hook(CODEX, payload, "post")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

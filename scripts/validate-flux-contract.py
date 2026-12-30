@@ -26,7 +26,7 @@ def main() -> int:
         (REPO / ".agents" / "skills" / "anton-repo-conventions" / "SKILL.md", "scripts/validate-flux-contract.py"),
         (REPO / ".claude" / "agents" / "flux-app-author.md", ".agents/skills/add-flux-app/SKILL.md"),
         (REPO / ".claude" / "agents" / "conventions-linter.md", ".agents/skills/anton-repo-conventions/SKILL.md"),
-        (REPO / ".codex" / "agents" / "anton-flux-app-author.toml", ".agents/skills/add-flux-app/SKILL.md"),
+        (REPO / ".codex" / "agents" / "flux-app-author.toml", ".agents/skills/add-flux-app/SKILL.md"),
         (REPO / ".codex" / "agents" / "conventions-linter.toml", ".agents/skills/anton-repo-conventions/SKILL.md"),
     )
     pointer_failures = [

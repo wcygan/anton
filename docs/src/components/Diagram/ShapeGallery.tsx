@@ -3,7 +3,7 @@ import {Diagram, DiagramNode, DiagramGroup, DiagramArrow, type DiagramShape, typ
 
 const examples: readonly {shape: DiagramShape; label: string; role: DiagramRole; description: string}[] = [
   {shape: 'server', label: 'Server', role: 'control', description: 'A physical bare-metal machine, distinct from a workload.'},
-  {shape: 'bucket', label: 'Bucket', role: 'storage', description: 'Object storage, such as an S3 bucket supplied by SeaweedFS.'},
+  {shape: 'bucket', label: 'Bucket', role: 'storage', description: 'Object storage, such as an S3-compatible bucket.'},
   {shape: 'document', label: 'Manifest', role: 'control', description: 'A configuration file, source manifest, or generated artifact.'},
   {shape: 'client', label: 'Client', role: 'processing', description: 'A browser or client workstation.'},
   {shape: 'volume', label: 'Volume', role: 'storage', description: 'A block volume or physical disk. The label must identify which.'},

@@ -41,22 +41,10 @@ spec:
       enabled: false
     endpointRoutes:
       enabled: true
-    # WHY: Resource limits prevent runaway memory consumption from impacting node stability.
-    # Current usage: cilium envoy ~71Mi per node
-    # Limits set at ~3x current usage with headroom for proxy growth.
     envoy:
-      rollOutPods: true
-      prometheus:
-        serviceMonitor:
-          enabled: false
-      resources:
-        limits:
-          memory: 256Mi
-        requests:
-          cpu: 10m
-          memory: 64Mi
+      enabled: false
     gatewayAPI:
-      enabled: true
+      enabled: false
     hubble:
       enabled: true
       tls:
@@ -89,7 +77,7 @@ spec:
       algorithm: maglev
       mode: "dsr"
     localRedirectPolicies:
-      enabled: true
+      enabled: false
     # WHY: Resource limits for operator prevent runaway memory consumption.
     # Current usage: cilium operator ~63Mi
     # Limits set at ~4x current usage with headroom for reconciliation loops.

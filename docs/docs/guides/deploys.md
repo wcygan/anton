@@ -80,7 +80,7 @@ GitHub notifies whoever pushed a failing commit. Renovate's automerged commits n
 
 ## Renovate
 
-Renovate pull requests show Contracts and Render as checks. After you merge one, the gate validates the merged commit on `main` and promotes it. Renovate's branch automerges for GitHub Actions and mise tools skip pull requests and land on `main` directly; the gate still validates them before anything deploys.
+Renovate opens pull requests that run Contracts, Render, and Flux Local under the `main-ci-gate` ruleset. Automerged pull requests (GitHub Actions, mise tools, and selected low-risk patch updates after a 7-day release-age cooldown) merge via GitHub platform automerge only after required checks pass, and the gate then validates the merged commit on `main` and promotes it to `deploy`. Other dependency updates wait for manual review and merge.
 
 ## Break glass
 

@@ -337,6 +337,8 @@ class CniTests(unittest.TestCase):
         cases = (
             ("stray Multus config", lambda node: node["cni_dir"].append(["00-multus.conf", "-rw-------"]),
              "unexpected /etc/cni/net.d/00-multus.conf"),
+            ("stray Whereabouts directory", lambda node: node["cni_dir"].append(["whereabouts.d", "drwxr-xr-x"]),
+             "unexpected /etc/cni/net.d/whereabouts.d"),
             ("missing Cilium config", lambda node: node["cni_dir"].pop(1), "05-cilium.conflist is missing"),
             ("directory instead of file", lambda node: node["cni_dir"].__setitem__(1, ["05-cilium.conflist", "drwxr-xr-x"]),
              "05-cilium.conflist is not a regular file"),
@@ -350,12 +352,6 @@ class CniTests(unittest.TestCase):
                 result, _ = run(state)
                 self.assertEqual(failed(result), ["cni-config"])
                 self.assertIn(message, problems(result, "cni-config"))
-
-    def test_leftover_whereabouts_dir_is_tolerated_before_reboot(self) -> None:
-        state = healthy()
-        state["talos"][LAN["k8s-2"]]["cni_dir"].append(["whereabouts.d", "drwxr-xr-x"])
-        result, _ = run(state)
-        self.assertEqual(failed(result), [], render(result))
 
     def test_cilium_daemon_on_the_target_must_be_ready(self) -> None:
         state = healthy(phase="return")
@@ -572,7 +568,6 @@ class CommandLineTests(unittest.TestCase):
         cases = (
             (("--node", "k8s-9", "--phase", "pre"), "invalid choice"),
             (("--node", "k8s-2", "--phase", "pre", "--talosconfig", str(self.root / "missing")), "cannot start"),
-            (("--node", "k8s-2", "--phase", "pre", "--rebooted", "k8s-9"), "outside the inventory"),
             (("--node", "k8s-2", "--phase", "pre", "--wait", "7200"), "between 0 and 3600"),
             (("--node", "k8s-2", "--phase", "pre", "--report", str(self.state / "report.json")), "cannot start"),
         )

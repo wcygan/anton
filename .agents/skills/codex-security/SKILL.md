@@ -20,12 +20,7 @@ scanning does not authorize remediation, publication, or deployment.
 2. Use the pinned workspace package and frozen lockfile. Use installed CLI help
    for commands and flags. `mise exec -- task security:source-check` is safe in
    the operator checkout: it performs only a dry run without credentials or
-   model calls, checking the scripts, exposure, and application profiles.
-   For application source snapshots, use `security:source-export` with explicit
-   `REPOSITORY` and `REVISION`; review its allowlisted file manifest before
-   transfer. Include `REVIEW_SOURCE.json` in a fresh extraction directory.
-   Exported snapshots exclude local edits and Git history; an allowlist does
-   not detect credentials embedded in ordinary code.
+   model calls, checking the scripts and public exposure profiles.
 3. For scans or validation, establish the disposable public-only VM/container
    described in the README. It must contain only required model authentication,
    with no operator secrets, host mounts, SSH agent, or private cluster access.
@@ -40,13 +35,11 @@ Choose the saved profile matching the question:
 | --- | --- |
 | Operator scripts and repository helpers | Default `codex-security.yaml` scope |
 | Internet entry points and lateral movement through Kubernetes | `public-exposure-review.md` with the README's exposure command |
-| Website visitor input, serving code, container/build boundary | `public-app-review.yaml` and `public-app-review.md`, targeting one application input |
 
 Read the pinned package, configuration, and installed CLI help for current
 versions, model, scope, and supported flags. Pass the trusted config explicitly;
 the CLI's default model may differ. CLI `--path` replaces configured scope.
-Run an exact-input dry run before model work; the application-profile preflight
-uses a placeholder and does not validate a particular application archive.
+Run an exact-input dry run before model work.
 If pricing estimation is unsupported, report the lack of an enforced cost cap
 and establish scope before running; changing models merely to make estimates
 work changes the assessment. Widen scope only as requested.
@@ -86,9 +79,8 @@ contract. Source scans cannot prove runtime posture; `security:audit` and
 
 When remediation is authorized, repair the smallest authoritative owner and
 validate that change. Record source remediation, applied configuration, and
-runtime acceptance separately. Draft policies in `.codex-security/proposals/`
-have no deployment effect until wired into Flux. Let normal reconciliation
-proceed; obtain exact operator approval for live mutations or traffic tests.
+runtime acceptance separately. Let normal reconciliation proceed; obtain exact
+operator approval for live mutations or traffic tests.
 Retain existing authorization for repository work and avoid asking for it again.
 
 After workspace or skill changes, run the frozen install, source dry run,

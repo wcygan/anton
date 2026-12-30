@@ -15,6 +15,7 @@ vars:
 
 env:
   KUBECONFIG: '{{.ROOT_DIR}}/kubeconfig'
+  PYTHONDONTWRITEBYTECODE: '1'
   SOPS_AGE_KEY_FILE: '{{.ROOT_DIR}}/age.key'
   TALOSCONFIG: '{{.TALOSCONFIG}}'
 
@@ -26,13 +27,6 @@ includes:
 tasks:
 
   default: task --list
-
-  storage:image-inventory:
-    desc: Inventory node image references and disk usage without cleanup
-    cmd: python3 scripts/node-image-inventory.py --output .private/reclamation/node-images-latest.json {{.CLI_ARGS}}
-    preconditions:
-      - which python3 kubectl talosctl
-      - test -f {{.KUBECONFIG}}
 
   drain:node:
     desc: Evict the API proxy first, then drain one already-cordoned node
@@ -64,11 +58,10 @@ tasks:
 
   reconcile:
     desc: Force Flux to fetch the deploy branch and reconcile the cluster root
-    cmd: mise exec -- flux --namespace flux-system reconcile kustomization flux-system --with-source
+    cmd: flux --namespace flux-system reconcile kustomization flux-system --with-source
     preconditions:
       - test -f {{.KUBECONFIG}}
-      - test -f {{.ROOT_DIR}}/.mise.toml
-      - which mise
+      - which flux
 
   qmd:bootstrap:
     desc: Rebuild the local QMD index for public documentation
@@ -90,14 +83,15 @@ tasks:
       - python3 scripts/validate-flux-postbuild-contract.py
       - python3 scripts/validate-external-secret-contract.py
       - python3 scripts/validate-target-contract.py
+      - python3 scripts/validate-bootstrap-parity.py
+      - python3 scripts/talos-genconfig.py --check-offline
     preconditions:
-      - which flux kustomize python3 yq
+      - which flux kustomize python3 talosctl yq
 
   contracts:validate:
     desc: Validate committed cluster operation contracts (the deploy gate runs this)
     cmds:
       - task: contracts:fast
-      - python3 scripts/talos-genconfig.py --check-offline
       - python3 scripts/validate-manifest-schemas.py
       - python3 -m unittest discover -s scripts/tests -p 'test_*.py'
     preconditions:

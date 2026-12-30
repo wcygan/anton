@@ -9,8 +9,7 @@
   },
   "scripts": {
     "check": "codex-security scan .. --config codex-security.yaml --dry-run --json",
-    "check:exposure": "codex-security scan .. --config codex-security.yaml --path kubernetes/apps --scan-prompt-file public-exposure-review.md --dry-run --json",
-    "check:app-config": "codex-security scan . --config public-app-review.yaml --scan-prompt-file public-app-review.md --dry-run --json"
+    "check:exposure": "codex-security scan .. --config codex-security.yaml --path kubernetes/apps --scan-prompt-file public-exposure-review.md --dry-run --json"
   },
   "dependencies": {
     "@openai/codex-security": "0.17.0"

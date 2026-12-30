@@ -1,39 +1,30 @@
 ---
 # Plan 0013 — runtime mitigations for the Vmin/C-state silent-reboot mechanism.
+# Investigation summary: docs/docs/records/reboot-and-thermal-investigation.md
 #
 # This DaemonSet runs one privileged pod per node that:
-#   1. Holds /dev/cpu_dma_latency open with a low PM-QoS request. 0 µs admits
-#      POLL only on the MS-01; k8s-2 is canaried at 1 µs after the 2026-05-06
-#      thermal/package-throttle incident so it may enter C1_ACPI/MWAIT 0x0
-#      while still blocking C2/C3, including the C3_ACPI/MWAIT 0x60 idle-voltage
-#      failure window per iter #6 (measured) + iter #14 (E-cores in C8 ~50% of
-#      time) + iter #7+#9 (elimination of all other failure surfaces). This is
-#      the primary mitigation; iter #6 PM-QoS DaemonSet specification.
-#   2. Writes "performance" to /sys/module/pcie_aspm/parameters/policy —
-#      disables ASPM cluster-wide. Iter #8 found the i226-V management NIC
-#      is the dominant non-timer IRQ source (~250-720/sec/node), and i226-V
-#      has documented silent-PCIe-bus-drop behavior under ASPM (per the
-#      2026-04-30 web research). Same DaemonSet writes a single sysfs file
-#      to address that secondary failure surface.
-#   3. Writes 0 to /sys/module/nvme_core/parameters/default_ps_max_latency_us
-#      (iter #15 single-write refinement) — disables NVMe APST cluster-wide.
-#      Falls back to per-drive /sys/class/nvme/*/power/pm_qos_latency_tolerance_us
-#      if the module-parameter write fails.
-#   4. Writes 0 to /sys/class/nvme/nvme*/hmb on WD_BLACK SN7100 drives (iter #28
-#      confirmed sysfs writable, mode 0644). HMB on IOMMU-enabled nodes (k8s-2
-#      + k8s-3 per iter #20) creates a documented silent-reset path; disabling
-#      HMB closes that path. Iter #23 saw a related "unchecked data buffer"
-#      warning on k8s-3's nvme1.
+#   1. Holds /dev/cpu_dma_latency open at 1 µs cluster-wide (promoted from the
+#      2026-05-06 k8s-2 canary after 0 µs caused package-throttle events and
+#      elevated NVMe temperatures). On the MS-01, 1 µs permits C1_ACPI / MWAIT
+#      0x0 while still blocking C2_ACPI and C3_ACPI / MWAIT 0x60.
+#   2. Attempts to write "performance" to /sys/module/pcie_aspm/parameters/policy
+#      to disable PCIe ASPM (non-fatal if rejected). Currently logs a warning on
+#      all 3 nodes: the sysfs node exists (0644 root:root, SELinux permissive)
+#      with no pcie_aspm kernel cmdline override, so the kernel rejects runtime
+#      sysfs writes (likely firmware/ACPI NO_ASPM). Changing ASPM policy requires
+#      an operator-approved Talos kernel-arg change if needed.
+#   3. Op 3 (NVMe APST disable) was retracted on 2026-05-06 on thermal grounds
+#      (forcing PS0 drove NVMe temperatures to 80-94 °C without demonstrated
+#      reboot benefit) and is no longer applied by the DaemonSet.
+#   4. Writes 0 to /sys/class/nvme/nvme*/hmb on drives exposing writable hmb
+#      sysfs files (WD_BLACK SN7100) to disable Host Memory Buffer on
+#      IOMMU-enabled nodes (k8s-2, k8s-3).
 #
-# Trade-off: idle CPU power consumption rises. 0 µs is effectively POLL-only on
-# this hardware; k8s-2 showed package-throttle counters and high NVMe slot temps
-# after rollout, so it is intentionally relaxed to 1 µs as a canary while the
-# other nodes stay at 0 µs until the incident is evaluated.
-#
-# Reversibility: `kubectl delete -k kubernetes/apps/kube-system/idle-mitigations/`
-# (or `flux suspend ks idle-mitigations` then `kubectl delete ds`) releases the
-# /dev/cpu_dma_latency hold within seconds. PM-QoS reverts to default; ASPM and
-# NVMe APST stay where the DaemonSet last wrote them until the next boot.
+# Reversibility: `kubectl delete -k kubernetes/apps/kube-system/idle-mitigations/app`
+# (or `flux suspend ks idle-mitigations` then `kubectl -n kube-system delete ds idle-mitigations`)
+# releases the /dev/cpu_dma_latency hold within seconds. PM-QoS reverts to
+# default; sysfs writes (nvme*/hmb) stay where the DaemonSet last wrote them
+# until the next boot.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

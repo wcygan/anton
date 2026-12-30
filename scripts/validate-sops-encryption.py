@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,64 @@ def _parse_yaml_docs(path: Path) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     return [doc for doc in raw if isinstance(doc, dict)]
+
+
+def _extract_age_recipients(value: Any) -> set[str]:
+    recipients: set[str] = set()
+    if isinstance(value, str):
+        for item in value.split(","):
+            recipient = item.strip()
+            if recipient:
+                recipients.add(recipient)
+    elif isinstance(value, list):
+        for item in value:
+            recipients.update(_extract_age_recipients(item))
+    return recipients
+
+
+def _load_sops_creation_rules(root: Path) -> tuple[list[tuple[re.Pattern[str] | None, set[str]]], str | None]:
+    config_path = root / ".sops.yaml"
+    if not config_path.is_file():
+        return [], ".sops.yaml is missing"
+    try:
+        docs = _parse_yaml_docs(config_path)
+    except ValueError as exc:
+        return [], f".sops.yaml: {exc}"
+    if not docs or not isinstance(docs[0].get("creation_rules"), list):
+        return [], ".sops.yaml: `creation_rules` must be a list"
+
+    rules: list[tuple[re.Pattern[str] | None, set[str]]] = []
+    for idx, rule in enumerate(docs[0]["creation_rules"]):
+        if not isinstance(rule, dict):
+            return [], f".sops.yaml: creation_rules[{idx}] must be a mapping"
+        raw_regex = rule.get("path_regex")
+        pattern: re.Pattern[str] | None = None
+        if raw_regex:
+            if not isinstance(raw_regex, str):
+                return [], f".sops.yaml: creation_rules[{idx}].path_regex must be a string"
+            try:
+                pattern = re.compile(raw_regex)
+            except re.error as exc:
+                return [], f".sops.yaml: invalid path_regex in creation_rules[{idx}]: {exc}"
+        recipients = _extract_age_recipients(rule.get("age"))
+        key_groups = rule.get("key_groups")
+        if isinstance(key_groups, list):
+            for group in key_groups:
+                if isinstance(group, dict):
+                    recipients.update(_extract_age_recipients(group.get("age")))
+        rules.append((pattern, recipients))
+    return rules, None
+
+
+def _expected_age_recipients(
+    rel: Path,
+    rules: list[tuple[re.Pattern[str] | None, set[str]]],
+) -> set[str] | None:
+    rel_posix = rel.as_posix()
+    for pattern, recipients in rules:
+        if pattern is None or pattern.search(rel_posix):
+            return recipients
+    return None
 
 
 def _iter_scalar_leaves(value: Any, prefix: str = "") -> list[tuple[str, Any]]:
@@ -87,7 +146,13 @@ def _candidate_files(root: Path, *, use_git: bool = True) -> list[Path]:
     return sorted(files)
 
 
-def _check_sops_document(rel: Path, doc: dict[str, Any], errors: list[str]) -> None:
+def _check_sops_document(
+    rel: Path,
+    doc: dict[str, Any],
+    errors: list[str],
+    *,
+    creation_rules: list[tuple[re.Pattern[str] | None, set[str]]] | None = None,
+) -> None:
     sops_meta = doc.get("sops")
     if not isinstance(sops_meta, dict):
         errors.append(f"{rel}: missing `sops:` encryption metadata")
@@ -98,6 +163,31 @@ def _check_sops_document(rel: Path, doc: dict[str, Any], errors: list[str]) -> N
         errors.append(f"{rel}: `sops.mac` is missing or not encrypted")
     if not isinstance(age, list) or not age:
         errors.append(f"{rel}: `sops.age` recipients are missing")
+    else:
+        actual_recipients: set[str] = set()
+        for idx, entry in enumerate(age):
+            recipient = entry.get("recipient") if isinstance(entry, dict) else None
+            if not isinstance(recipient, str) or not recipient.strip():
+                errors.append(f"{rel}: `sops.age[{idx}].recipient` is missing")
+            else:
+                actual_recipients.add(recipient.strip())
+        if creation_rules is not None:
+            expected_recipients = _expected_age_recipients(rel, creation_rules)
+            if expected_recipients is None:
+                errors.append(f"{rel}: no matching creation_rule in `.sops.yaml`")
+            elif not expected_recipients:
+                errors.append(f"{rel}: matching `.sops.yaml` creation_rule defines no `age` recipients")
+            elif actual_recipients != expected_recipients:
+                extra = sorted(actual_recipients - expected_recipients)
+                missing = sorted(expected_recipients - actual_recipients)
+                parts = []
+                if extra:
+                    parts.append(f"unexpected={', '.join(extra)}")
+                if missing:
+                    parts.append(f"missing={', '.join(missing)}")
+                errors.append(
+                    f"{rel}: `sops.age` recipients do not match `.sops.yaml` ({'; '.join(parts)})"
+                )
 
     rel_str = rel.as_posix()
     if rel_str.startswith("talos/"):
@@ -136,6 +226,8 @@ def _check_plaintext_secret(rel: Path, doc: dict[str, Any], errors: list[str]) -
 def validate(root: Path, *, use_git: bool = True) -> tuple[list[str], int]:
     errors: list[str] = []
     sops_count = 0
+    creation_rules, config_error = _load_sops_creation_rules(root)
+    config_error_reported = False
     for rel in _candidate_files(root, use_git=use_git):
         path = root / rel
         try:
@@ -145,11 +237,19 @@ def validate(root: Path, *, use_git: bool = True) -> tuple[list[str], int]:
             continue
         if _is_sops_file(rel):
             sops_count += 1
+            if config_error and not config_error_reported:
+                errors.append(config_error)
+                config_error_reported = True
             if not docs:
                 errors.append(f"{rel}: empty SOPS file")
                 continue
             for doc in docs:
-                _check_sops_document(rel, doc, errors)
+                _check_sops_document(
+                    rel,
+                    doc,
+                    errors,
+                    creation_rules=None if config_error else creation_rules,
+                )
         else:
             for doc in docs:
                 _check_plaintext_secret(rel, doc, errors)

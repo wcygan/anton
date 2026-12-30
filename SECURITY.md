@@ -48,9 +48,9 @@ cluster state: this scan cannot prove that the cluster currently matches Git.
 
 ## Known false-positives
 
-- Talos, Cilium, Multus, Longhorn, storage-vxlan, node logging, and other
-  platform components may intentionally require privileged, host-network,
-  host-path, or node-level access; verify the narrowest required scope.
+- Talos, Cilium, `idle-mitigations`, `spegel`, and other platform components
+  may intentionally require privileged, host-network, host-path, or node-level
+  access; verify the narrowest required scope.
 - Encrypted secret files are ciphertext by design. Do not request decryption
   or treat encrypted values as plaintext credentials.
 - The operator-mediated API path and public tunnel are intentional access

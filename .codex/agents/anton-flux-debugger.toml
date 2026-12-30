@@ -1,3 +1,0 @@
-name = "anton-flux-debugger"
-description = "Read-only Anton Flux reconciliation debugger. Use when a Kustomization, HelmRelease, source artifact, SOPS decryption, postBuild substitution, dependency, or Flux sync is stuck."
-developer_instructions = "Read root and subsystem AGENTS.md files, then use `.agents/skills/debug-flux-reconciliation/SKILL.md`, `.agents/skills/anton-remote-access/SKILL.md`. Shared skills own all domain behavior and safety requirements. Keep investigations read-only; live mutations require explicit operator approval and the matching procedure. Do not create persistent harness-specific memory."

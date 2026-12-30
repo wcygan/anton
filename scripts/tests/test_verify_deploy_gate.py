@@ -109,8 +109,8 @@ class SteadyTests(unittest.TestCase):
             kustomization("flux-system/cluster-apps", applied=AT_OLD, ready="Unknown", reason="Progressing")]))
         self.assertEqual(applying["apply"][0], "wait")
         failed = statuses(state(kustomizations=[
-            kustomization("storage/longhorn", ready="False", reason="HealthCheckFailed")]))
-        self.assertEqual(failed["apply"], ("fail", "not Ready: storage/longhorn (HealthCheckFailed)"))
+            kustomization("network/envoy-gateway", ready="False", reason="HealthCheckFailed")]))
+        self.assertEqual(failed["apply"], ("fail", "not Ready: network/envoy-gateway (HealthCheckFailed)"))
 
     def test_kustomizations_on_other_sources_keep_their_own_revision(self):
         self.assertEqual(statuses(state())["apply"][0], "pass")

@@ -45,7 +45,7 @@ def main() -> int:
     if any(node["address"] != "<redacted>" for node in fallback.evidence()["nodes"]):
         failures.append("default target evidence must redact addresses")
 
-    port_forward = classify_command("mise exec -- kubectl -n observability port-forward svc/loki 3100:3100")
+    port_forward = classify_command("mise exec -- kubectl -n network port-forward svc/envoy-internal 8443:443")
     if not port_forward or port_forward[0].classification != "cluster-mutation":
         failures.append("kubectl port-forward must classify as a cluster mutation")
 

@@ -18,21 +18,70 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APPLICATIONS = REPO / "kubernetes" / "apps"
+CLUSTER_SECRETS_RELATIVE = Path("kubernetes") / "components" / "sops" / "cluster-secrets.sops.yaml"
 COMMAND_TIMEOUT_SECONDS = 10
 VALIDATION_WORKERS = 4
-FIXED_SUBSTITUTIONS = {
-    "SECRET_DOMAIN": "example.invalid",
-    "SECRET_DOMAIN_TWO": "example-two.invalid",
-    "SECRET_DOMAIN_THREE": "example-three.invalid",
-    "TAILNET_SUFFIX": "tailnet.invalid",
-}
 CONFIGMAP_GENERATOR = re.compile(r"(?m)^configMapGenerator:\s*$")
+_SECRET_SECTION_RE = re.compile(r"^(stringData|data):\s*(?:#.*)?$")
+_SECRET_KEY_RE = re.compile(r"^(\s+)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2\s*:")
 FLUX_KUSTOMIZATION_API_VERSION = "kustomize.toolkit.fluxcd.io/v1"
 FLUX_KUSTOMIZATION_KIND = "Kustomization"
 
 
 class DiscoveryError(RuntimeError):
     """Report a Kustomization that cannot be inspected safely."""
+
+
+def load_cluster_secret_keys(repo: Path = REPO) -> tuple[str, ...]:
+    """Read plaintext key names from cluster-secrets.sops.yaml without age.key."""
+
+    secret_path = repo / CLUSTER_SECRETS_RELATIVE
+    if not secret_path.is_file():
+        raise DiscoveryError(f"missing {secret_path}")
+    keys: list[str] = []
+    in_section = False
+    section_indent: int | None = None
+    for line in secret_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line[0] not in (" ", "\t"):
+            in_section = bool(_SECRET_SECTION_RE.match(line))
+            section_indent = None
+            continue
+        if not in_section:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if section_indent is None:
+            section_indent = indent
+        if indent == section_indent:
+            match = _SECRET_KEY_RE.match(line)
+            if match:
+                keys.append(match.group(3))
+    unique_keys = tuple(dict.fromkeys(keys))
+    if not unique_keys:
+        raise DiscoveryError(f"{secret_path}: no stringData/data substitution keys found")
+    return unique_keys
+
+
+def dummy_substitution_value(name: str) -> str:
+    """Return a deterministic schema-safe dummy value for a cluster-secrets key."""
+
+    if "URL" in name:
+        return "https://example.invalid/repo.git"
+    if "TAILNET" in name:
+        return "tailnet.invalid"
+    if "DOMAIN" in name:
+        return "example.invalid"
+    if "IP" in name or "ADDR" in name:
+        return "192.0.2.1"
+    return "dummy-value"
+
+
+def cluster_secret_substitutions(repo: Path = REPO) -> dict[str, str]:
+    """Derive allowed postBuild substitution variables from cluster-secrets.sops.yaml."""
+
+    return {key: dummy_substitution_value(key) for key in load_cluster_secret_keys(repo)}
 
 
 def discover_application_roots(repo: Path = REPO) -> tuple[Path, ...]:
@@ -113,17 +162,17 @@ def discover_postbuild_roots(repo: Path = REPO) -> tuple[Path, ...]:
     )
 
 
-def strict_environment() -> dict[str, str]:
+def strict_environment(repo: Path = REPO) -> dict[str, str]:
     """Return the only environment available to strict Flux substitution."""
 
     try:
         path = os.environ["PATH"]
     except KeyError as error:
         raise RuntimeError("PATH is required to run Flux substitution") from error
-    return {"PATH": path, **FIXED_SUBSTITUTIONS}
+    return {"PATH": path, **cluster_secret_substitutions(repo)}
 
 
-def validate_postbuild_root(root: Path) -> str | None:
+def validate_postbuild_root(root: Path, repo: Path = REPO) -> str | None:
     """Return an error when a postBuild application root fails strict substitution."""
 
     kustomization = root / "kustomization.yaml"
@@ -133,7 +182,7 @@ def validate_postbuild_root(root: Path) -> str | None:
         return "application root is missing kustomization.yaml"
 
     try:
-        environment = strict_environment()
+        environment = strict_environment(repo)
         rendered = subprocess.run(
             ["kustomize", "build", str(root)],
             capture_output=True,

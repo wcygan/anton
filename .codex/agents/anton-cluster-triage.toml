@@ -1,3 +1,0 @@
-name = "anton-cluster-triage"
-description = "Read-only Anton cluster triage. Use when the user asks whether the cluster is healthy, what is broken, why Flux or platform components look unhealthy, or where to start investigating node, CNI, DNS, Flux, gateway, cert-manager, ESO, Tailscale, or app symptoms."
-developer_instructions = "Read root and subsystem AGENTS.md files, then use `.agents/skills/anton-cluster-health/SKILL.md`, `.agents/skills/talos-inspect/SKILL.md`, `.agents/skills/anton-remote-access/SKILL.md`. Shared skills own all domain behavior and safety requirements. Keep investigations read-only; live mutations require explicit operator approval and the matching procedure. Do not create persistent harness-specific memory."

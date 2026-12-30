@@ -68,9 +68,9 @@ class AdmissionPolicyContractTests(unittest.TestCase):
             for kind, spec in json.loads(path.read_text()).items()
         ]
 
-    def test_rejects_widened_legacy_metadata_exception(self):
+    def test_rejects_unapproved_variables_exception(self):
         documents = copy.deepcopy(self.documents)
-        documents[0]['spec']['variables'][0]['expression'] = 'true'
+        documents[0]["spec"]["variables"] = [{"name": "bypass", "expression": "true"}]
         self.assertTrue(validate_admission_guard(documents))
 
     def test_accepts_reviewed_spec(self):

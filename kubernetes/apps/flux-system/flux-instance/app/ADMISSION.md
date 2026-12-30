@@ -43,8 +43,8 @@ The guard compares all object fields rather than listing today's spec fields.
 Both-direction comparisons catch additions, removals, and nested changes.
 The comparisons use CEL `dyn` for map iteration: schema-aware checking treats
 the root and metadata as objects, while admission evaluation supplies dynamic
-JSON maps. The suite checks both typed compilation and runtime evaluation;
-live denial tests remain required before declaring enforcement verified.
+JSON maps. Live denial tests remain required before declaring any policy change
+verified.
 Normal Flux controllers and your administrative identity are excluded by the
 exact username condition, and retain their existing permissions. The old
 notification-controller account is excluded too, preserving rollback options.
@@ -59,53 +59,20 @@ permit changing the policy or binding.
 - `notification-admission.yaml`: policy and enforcement binding.
 - `kustomization.yaml`: include them in the existing app.
 - `ADMISSION.md` and `README.md`: boundary, verification, and recovery.
-- `scripts/tests/notification_admission/admission_test.go`: evaluate the actual
-  YAML expressions with Kubernetes v1.36.0's CEL compiler and admission library.
-- `scripts/tests/notification_admission/go.mod` and `go.sum`: pinned test dependencies.
-- `scripts/tests/notification_admission/probe.py`: in-cluster probe;
-  every target PATCH uses `dryRun=All`.
-- `scripts/tests/notification_admission/probe-pod.yaml`: temporary diagnostic
-  fixture, outside all Flux resources. Create only for an approved live test.
 
 ## Local checks
-
-Read-only inspection found Kubernetes v1.36.0, both admission v1 APIs, the
-expected restricted controller identity, and both existing network restrictions.
 
 From the repository root:
 
 ```sh
-cd scripts/tests/notification_admission
-mise exec -- go test -v ./...
-mise exec -- go mod verify
-```
-
-This separate module needs Go 1.26 or newer and downloads its pinned dependencies
-on the first run. It changes no cluster runtime. These are additional explicit
-tests; `task contracts:validate` does not run the Go suite.
-
-The suite reads the policy itself and tests both object types: valid requests,
-missing/null annotations, server bookkeeping, nested configuration changes,
-mixed attacks, metadata/status changes, malformed input, and unaffected controller
-and operator identities. It checks exact resource/name/operation scope, lack of
-selector bypasses, Fail/Deny settings, and Kustomize inclusion. Evaluation errors
-are distinguished from ordinary denials.
-
-The optional `NOTIFICATION_ADMISSION_FIXTURES` environment variable accepts a JSON
-array of read-only snapshots of the two targets. This was used during preparation
-to test their actual shapes. Runtime snapshots remain ignored.
-
-Also run from the repository root:
-
-```sh
-mise exec -- python3 -m py_compile scripts/tests/notification_admission/probe.py
 mise exec -- kustomize build kubernetes/apps/flux-system/flux-instance/app >/dev/null
 mise exec -- task contracts:validate
 ```
 
-Local tests do not prove installation or running API-server enforcement.
+Local checks do not prove installation or running API-server enforcement.
 Policy type-checking status alone is also insufficient for Flux custom-resource
-behavior. The following live tests remain required after deployment approval.
+behavior. Live API dry runs and webhook delivery remain required after any
+policy change.
 
 ## Staged deployment and live tests
 
@@ -116,55 +83,25 @@ authorization. Repository validation alone does not authorize cluster changes.
    identity/readiness, receiver-path fingerprint, target annotations, and both
    network-policy UIDs/specs. Require a working webhook and application baseline.
 2. Publish the **policy alone**, without its binding. Verify the applied spec,
-   UID/generation, and any evaluation/type warnings. Re-run the CEL suite on the
-   exact published revision. This stage has no enforcement effect.
+   UID/generation, and any evaluation/type warnings. This stage has no
+   enforcement effect.
 3. Publish the Deny binding, then verify its target policy and applied revision.
-   The proposal contains both YAML documents for review; publication must split
-   them into these two observed stages. Do not activate a mismatched policy or
-   one with known warnings. No controller restart is needed.
-4. Create exactly one temporary Pod, `flux-system/notification-admission-check`,
-   from the reviewed fixture. It uses the existing restricted service account,
-   a pinned Python image, a read-only root filesystem, no added capabilities or
-   host access, and a five-minute deadline. Its normal projected API token stays
-   inside the pod; do not copy it out.
-5. Feed `probe.py` to Python in that pod. It verifies its native API identity,
-   then sends one allowed annotation patch and seven forbidden patches per
-   target, **all with `dryRun=All`**. Require HTTP 200 for the allowed patch and
-   HTTP 403 naming this exact policy for every forbidden patch. A schema error,
-   generic RBAC denial, proxy response, or wrong identity is not guard evidence.
-   Re-read the targets to confirm no requests persisted. Concurrent legitimate
-   changes make the comparison inconclusive; repeat in a quiet window.
-6. From your operator context, dry-run another annotation update that would be
-   forbidden to this controller, and require success. This verifies the operator
-   exemption. Do not test the controller with `kubectl --as` through Tailscale:
-   its proxy replaces impersonation headers. Preparation found no direct
-   `admin@anton` context, which is why a native service-account pod is specified.
-7. Redeliver a signed GitHub push after activation. Require HTTP 200 and fresh
+   Do not activate a mismatched policy or one with known warnings. No
+   controller restart is needed.
+4. With explicit deployment/test approval, verify allowed and forbidden `dryRun=All`
+   updates from the restricted service account (expect HTTP 200 for the allowed
+   reconcile-annotation patch and HTTP 403 naming this policy for forbidden
+   patches), and confirm from your operator context that operator annotation
+   dry runs still succeed. Do not test the controller with `kubectl --as`
+   through Tailscale: its proxy replaces impersonation headers.
+5. Redeliver a signed GitHub push after activation. Require HTTP 200 and fresh
    annotations handled by both targets with Ready status. An invalid signature
    must return HTTP 400 without reconciliation. Keep token and endpoint path
    out of output.
-8. Verify a subsequent real Git revision reconciles normally: source, Helm,
-   FluxInstance, Kustomizations, releases, and image automation remain healthy.
-   Check public sites, the original FACEIT matchroom, LAN access, monitoring,
-   restarts, and both policy UID/spec matches. Observe ten minutes without
-   unexpected admission denials.
-9. Delete the exact temporary pod, including on failure, and verify absence.
-   Its deadline stops execution but does not remove the object. No test Job,
-   ConfigMap, token Secret, or debug container is needed or should remain.
-
-Reviewed future commands, run from the configured Anton checkout:
-
-```sh
-# Only after authorization; use absolute paths to the reviewed files.
-mise exec -- kubectl create -f /absolute/path/probe-pod.yaml
-mise exec -- kubectl -n flux-system wait --for=condition=Ready pod/notification-admission-check --timeout=90s
-mise exec -- kubectl -n flux-system exec -i notification-admission-check -- python3 - </absolute/path/probe.py
-# Required cleanup, including on failure.
-mise exec -- kubectl -n flux-system delete pod notification-admission-check --wait=true --timeout=60s
-```
-
-Target updates are dry runs; Pod creation and exec are live diagnostic mutations
-that require deployment/test approval. Neither network policy needs changing.
+6. Verify a subsequent real Git revision reconciles normally: source, Helm,
+   FluxInstance, Kustomizations, and releases remain healthy. Observe ten
+   minutes without unexpected admission denials, and remove any temporary
+   diagnostic pods immediately on completion or failure.
 
 ## Stop and rollback
 

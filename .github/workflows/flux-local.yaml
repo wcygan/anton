@@ -5,6 +5,9 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
   cancel-in-progress: true
@@ -13,22 +16,36 @@ jobs:
   pre-job:
     name: Flux Local Pre-Job
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       any_changed: ${{ steps.changed-files.outputs.any_changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Get Changed Files
         id: changed-files
-        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
-        with:
-          files: kubernetes/**
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "any_changed=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          files="$(git diff --name-only HEAD^1 HEAD)"
+          if printf '%s\n' "${files}" | grep -Eq '^kubernetes/'; then
+            echo "any_changed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "any_changed=false" >> "${GITHUB_OUTPUT}"
+          fi
 
   diff:
     name: Flux Local Diff
     needs: pre-job
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
@@ -43,15 +60,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: pull
+          persist-credentials: false
 
       - name: Checkout Default Branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: "${{ github.event.repository.default_branch }}"
           path: default
+          persist-credentials: false
 
       - name: Run flux-local diff
-        uses: docker://ghcr.io/allenporter/flux-local:v8.3.0
+        uses: docker://ghcr.io/allenporter/flux-local:v8.3.0@sha256:dca65e5bcd71cb904216774ebfbc5d1f30a36d0b304293b851dfed2385c01b0c
         with:
           args: >-
             diff ${{ matrix.resources }}
@@ -95,14 +114,22 @@ jobs:
 
   flux-local-status:
     name: Flux Local Success
-    needs: ["diff"]
+    needs: ["pre-job", "diff"]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: ${{ always() }}
     steps:
-      - name: Any jobs failed?
-        if: ${{ contains(needs.*.result, 'failure') }}
-        run: exit 1
-
-      - name: All jobs passed or skipped?
-        if: ${{ !(contains(needs.*.result, 'failure')) }}
-        run: echo "All jobs passed or skipped" && echo "${{ toJSON(needs.*.result) }}"
+      - name: Verify flux-local checks
+        env:
+          PRE_RESULT: ${{ needs.pre-job.result }}
+          DIFF_RESULT: ${{ needs.diff.result }}
+        run: |
+          echo "pre-job=${PRE_RESULT}, diff=${DIFF_RESULT}"
+          if [ "${PRE_RESULT}" != "success" ]; then
+            echo "Flux Local pre-job did not succeed (${PRE_RESULT})" >&2
+            exit 1
+          fi
+          if [ "${DIFF_RESULT}" != "success" ] && [ "${DIFF_RESULT}" != "skipped" ]; then
+            echo "Flux Local diff did not pass or skip (${DIFF_RESULT})" >&2
+            exit 1
+          fi

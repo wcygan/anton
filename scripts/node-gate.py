@@ -30,10 +30,6 @@ class SetupError(ValueError):
     pass
 
 
-def _names(values: list[str] | None) -> frozenset[str]:
-    return frozenset(item.strip() for value in values or [] for item in value.split(",") if item.strip())
-
-
 def parse_args(argv: list[str] | None, inventory: tuple[str, ...]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
@@ -49,14 +45,6 @@ def parse_args(argv: list[str] | None, inventory: tuple[str, ...]) -> argparse.N
     parser.add_argument("--context", help="Kubernetes context (default: the Anton Tailscale operator proxy)")
     parser.add_argument("--talosconfig", help="talosconfig path (default: $TALOSCONFIG, then talos/clusterconfig/talosconfig)")
     parser.add_argument(
-        "--rebooted", action="append", metavar="NODES",
-        help="nodes rebooted earlier in this maintenance window; their reboot alerts are expected",
-    )
-    parser.add_argument(
-        "--accept-alert", action="append", metavar="ALERTNAMES",
-        help="alert names the operator has already assessed; they do not fail the gate",
-    )
-    parser.add_argument(
         "--wait", type=float, default=0.0, metavar="SECONDS",
         help="rerun failing checks every 20s until they pass or SECONDS elapse (default 0, at most 3600)",
     )
@@ -64,9 +52,6 @@ def parse_args(argv: list[str] | None, inventory: tuple[str, ...]) -> argparse.N
     args = parser.parse_args(argv)
     if not math.isfinite(args.wait) or not 0 <= args.wait <= 3600:
         parser.error("--wait must be between 0 and 3600 seconds")
-    unknown = sorted(_names(args.rebooted) - set(inventory))
-    if unknown:
-        parser.error(f"--rebooted names nodes outside the inventory: {', '.join(unknown)}")
     return args
 
 
@@ -104,8 +89,6 @@ def main(argv: list[str] | None = None) -> int:
         lan_ips=lan_ips,
         talos_version=args.talos_version or pinned_talos,
         kubernetes_version=args.kubernetes_version or pinned_kubernetes,
-        accepted_alerts=_names(args.accept_alert),
-        rebooted=_names(args.rebooted),
     )
     addresses = {target.name: target.address for target in targets.nodes}
     # Reach Talos through a peer so the path matches the one used during the

@@ -64,5 +64,5 @@ Re-adopting any retired platform component requires a new ADR through the intake
 - Existing guides for Longhorn, SeaweedFS, Harbor, Alertmanager/ntfy, and Loki are marked retired rather than removed so historical redirects stay valid.
 
 ### Follow-ups
-- [ ] Migrate Talos machine config generation off `talhelper` (archived upstream at `v3.1.17`, max Talos `v1.14`) to native `talosctl` + templating before the next machine-config regeneration.
+- [x] Migrate Talos machine config generation off `talhelper` (archived upstream at `v3.1.17`, max Talos `v1.14`) to native `talosctl` + templating before the next machine-config regeneration.
 - [ ] Re-evaluate local or replicated storage only when a concrete stateful workload needs persistent volumes on the six wiped NVMe disks.

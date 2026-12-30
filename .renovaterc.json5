@@ -33,9 +33,6 @@
   kubernetes: {
     managerFilePatterns: ["/(^|/)kubernetes/.+\\.ya?ml$/"],
   },
-  kustomize: {
-    managerFilePatterns: ["/^kustomization\\.ya?ml$/"],
-  },
   packageRules: [
     {
       description: "Group and pin Docusaurus monorepo packages",
@@ -60,17 +57,10 @@
       minimumGroupSize: 3,
     },
     {
-      description: "Envoy proxy pin: parse distroless-vX.Y.Z tags",
+      description: "Pin Docker image digests in GitHub Actions workflows",
+      matchManagers: ["github-actions"],
       matchDatasources: ["docker"],
-      matchPackageNames: ["docker.io/envoyproxy/envoy"],
-      versioning: "regex:^distroless-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
-    },
-    {
-      description: "Envoy proxy pin: patch-only; minor must follow the envoy-gateway release",
-      matchDatasources: ["docker"],
-      matchPackageNames: ["docker.io/envoyproxy/envoy"],
-      matchUpdateTypes: ["major", "minor"],
-      enabled: false,
+      pinDigests: true,
     },
     {
       description: "Auto-merge GitHub Actions via PR after 7-day cooldown and passing CI",
@@ -87,6 +77,30 @@
       automerge: true,
       automergeType: "pr",
       matchUpdateTypes: ["minor", "patch"],
+      minimumReleaseAge: "7 days",
+      ignoreTests: false,
+    },
+    {
+      description: "Auto-merge low-risk cluster utility chart patches via PR after 7-day cooldown and passing CI",
+      matchManagers: ["flux"],
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "ghcr.io/stakater/charts/reloader",
+        "ghcr.io/home-operations/charts-mirror/metrics-server",
+        "ghcr.io/k8s-gateway/charts/k8s-gateway",
+      ],
+      matchUpdateTypes: ["patch"],
+      automerge: true,
+      automergeType: "pr",
+      minimumReleaseAge: "7 days",
+      ignoreTests: false,
+    },
+    {
+      description: "Auto-merge Docusaurus monorepo patches via PR after 7-day cooldown and passing CI",
+      matchPackageNames: ["/^@docusaurus\\//"],
+      matchUpdateTypes: ["patch"],
+      automerge: true,
+      automergeType: "pr",
       minimumReleaseAge: "7 days",
       ignoreTests: false,
     },

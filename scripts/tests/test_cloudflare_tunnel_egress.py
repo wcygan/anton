@@ -27,7 +27,7 @@ class CloudflareTunnelEgressTests(unittest.TestCase):
         }
 
     def test_render_selects_cloudflared_and_changes_only_egress(self):
-        rendered = subprocess.check_output(["kubectl", "kustomize", str(APP)], text=True)
+        rendered = subprocess.check_output(["kustomize", "build", str(APP)], text=True)
         documents = json.loads(subprocess.check_output(
             ["yq", "eval-all", "-o=json", "[.]", "-"], input=rendered, text=True))
         policies = [doc for doc in documents if doc.get("kind") == "NetworkPolicy"]

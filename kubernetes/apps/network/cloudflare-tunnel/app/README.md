@@ -22,15 +22,13 @@ This first stage preserves public HTTPS destinations to reduce compatibility
 risk. It does not restrict those destinations to Cloudflare, prevent all data
 exfiltration, or change external Envoy's own outbound access. Other matching
 Kubernetes/Cilium allow policies could widen access; check them before rollout.
-The older, stricter `.codex-security/proposals/cloudflare-tunnel-egress.yaml`
-remains an inactive alternative, not the source used by this app.
 
 ## Local verification
 
 From the repository root:
 
 ```sh
-mise exec -- python3 -m unittest scripts.tests.test_cloudflare_tunnel_egress scripts.tests.test_edge_egress_proposals -v
+mise exec -- python3 -m unittest scripts.tests.test_cloudflare_tunnel_egress -v
 mise exec -- task contracts:validate
 git diff --check
 ```

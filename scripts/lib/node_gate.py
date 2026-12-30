@@ -234,13 +234,6 @@ class Plan:
     lan_ips: Mapping[str, str]
     talos_version: str
     kubernetes_version: str
-    accepted_alerts: frozenset[str] = frozenset()
-    rebooted: frozenset[str] = frozenset()
-
-    @property
-    def reboot_expected(self) -> frozenset[str]:
-        """Nodes whose by-design reboot alerts the alert check tolerates."""
-        return self.rebooted | (frozenset({self.node}) if self.phase != "pre" else frozenset())
 
     def address(self, node: str | None = None) -> str:
         return self.lan_ips[node or self.node]
@@ -744,9 +737,7 @@ def check_cni_config(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
             details["size_bytes"] = size
             if size <= 0:
                 problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is empty (size {raw_size!r})")
-    for name, (entry_mode, _) in sorted(entries.items()):
-        if name == "whereabouts.d" and entry_mode.startswith("d"):
-            continue
+    for name in sorted(entries):
         problems.append(
             f"unexpected {CNI_DIR}/{name}; only {CILIUM_CONFIG} belongs in {CNI_DIR} under exclusive Cilium CNI"
         )
@@ -986,8 +977,6 @@ def report(run: GateRun, *, context: str, target_source: str | None = None) -> d
         "kube_context": context,
         "talos_endpoint": run.talos_endpoint,
         "talos_target_source": target_source,
-        "rebooted_nodes": sorted(plan.reboot_expected),
-        "accepted_alerts": sorted(plan.accepted_alerts),
         "checks": [
             {
                 "id": result.id,

@@ -37,7 +37,7 @@ jobs:
           AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          pattern='^(docs/|scripts/validate-docs-design\.py$|scripts/tests/test_docs_design\.py$|scripts/validate-documentation\.py$|scripts/validate-public-privacy\.py$|\.github/workflows/docs-deploy\.yml$)'
+          pattern='^(docs/|scripts/validate-docs-design\.py$|scripts/tests/test_docs_design\.py$|\.github/workflows/docs-deploy\.yml$)'
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
@@ -90,8 +90,6 @@ jobs:
 
       - name: Check public documentation
         run: |
-          python3 scripts/validate-documentation.py
-          python3 scripts/validate-public-privacy.py
           cd docs
           bun run typecheck
           cd ..

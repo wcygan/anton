@@ -30,11 +30,20 @@ jobs:
     env:
       # Install only the tools the suite calls instead of all of .mise.toml.
       MISE_EXEC_AUTO_INSTALL: "false"
+      KUBECONFORM_CACHE_DIR: ${{ runner.temp }}/kubeconform-cache
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Cache kubeconform schemas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kubeconform-cache
+          key: kubeconform-${{ runner.os }}-${{ hashFiles('talos/talenv.yaml', 'scripts/validate-manifest-schemas.py') }}
+          restore-keys: |
+            kubeconform-${{ runner.os }}-
 
       - name: Install tools
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
@@ -43,10 +52,7 @@ jobs:
             python
             aqua:fluxcd/flux2
             aqua:go-task/task
-            aqua:helm/helm
-            aqua:jqlang/jq
             aqua:kubernetes-sigs/kustomize
-            aqua:kubernetes/kubectl
             aqua:mikefarah/yq
             aqua:siderolabs/talos
             aqua:yannh/kubeconform
@@ -65,25 +71,17 @@ jobs:
           persist-credentials: false
 
       - name: Run flux-local test
-        uses: docker://ghcr.io/allenporter/flux-local:v8.3.0
+        uses: docker://ghcr.io/allenporter/flux-local:v8.3.0@sha256:dca65e5bcd71cb904216774ebfbc5d1f30a36d0b304293b851dfed2385c01b0c
         with:
           # `--sources "flux-system"` matches the diff job and restricts the
           # test set to Kustomizations whose `sourceRef` points at the main
-          # `flux-system` GitRepository. Anton has two inner Kustomizations
-          # (multus-upstream, whereabouts-upstream) that source from external
-          # GitRepositories whose contents flux-local does not pull — without
-          # this flag, the test phase tries to `kustomize build` the inner
-          # paths (`deployments`, `doc/crds`) against the local checkout and
-          # raises KustomizePathException.
-          # `--skip-invalid-helm-release-paths` skips HelmReleases whose chart
-          # path does not exist locally — covers `dragonfly-operator` whose
-          # chart lives inside an external GitRepository at runtime
-          # (`./charts/dragonfly-operator`).
+          # `flux-system` GitRepository, excluding `auxiliary-root` (which
+          # sources `./clusters/anton` from the external `auxiliary`
+          # GitRepository).
           # `--skip-invalid-kustomization-paths` keeps the upfront-collection
-          # path check from short-circuiting the whole pytest run; the upstream
-          # GitHub-action wrapper exposed it in v8.1.0 (PR #1069).
-          # Refs: allenporter/flux-local#1068, anton plan 0016 PR #282.
-          args: test --enable-helm --all-namespaces --sources "flux-system" --skip-invalid-helm-release-paths --skip-invalid-kustomization-paths --path /github/workspace/kubernetes/flux/cluster -v
+          # path check from failing on `auxiliary-root` before `--sources`
+          # filters it out.
+          args: test --enable-helm --all-namespaces --sources "flux-system" --skip-invalid-kustomization-paths --path /github/workspace/kubernetes/flux/cluster -v
 
   promote:
     name: Promote

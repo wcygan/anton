@@ -146,19 +146,57 @@ resources: []
                 with self.assertRaisesRegex(MODULE.DiscoveryError, message):
                     MODULE.discover_postbuild_roots(root)
 
-    def test_strict_environment_has_only_the_fixed_allow_list(self) -> None:
+    def test_strict_environment_derives_allow_list_from_cluster_secrets(self) -> None:
+        expected_keys = MODULE.load_cluster_secret_keys(REPO)
+        self.assertIn("SECRET_DOMAIN", expected_keys)
+        self.assertIn("TAILNET_SUFFIX", expected_keys)
         with patch.dict(os.environ, {"PATH": "/fixture/bin", "UNEXPECTED": "value"}, clear=True):
-            environment = MODULE.strict_environment()
-        self.assertEqual(
-            environment,
-            {
-                "PATH": "/fixture/bin",
-                "SECRET_DOMAIN": "example.invalid",
-                "SECRET_DOMAIN_TWO": "example-two.invalid",
-                "SECRET_DOMAIN_THREE": "example-three.invalid",
-                "TAILNET_SUFFIX": "tailnet.invalid",
-            },
-        )
+            environment = MODULE.strict_environment(REPO)
+        self.assertEqual(set(environment), {"PATH", *expected_keys})
+        self.assertEqual(environment["PATH"], "/fixture/bin")
+        self.assertNotIn("UNEXPECTED", environment)
+        self.assertEqual(environment["SECRET_DOMAIN"], "example.invalid")
+        self.assertEqual(environment["TAILNET_SUFFIX"], "tailnet.invalid")
+
+    def test_strict_environment_tracks_changes_in_cluster_secrets_sops_yaml(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            secret = repo / "kubernetes" / "components" / "sops" / "cluster-secrets.sops.yaml"
+            secret.parent.mkdir(parents=True)
+            secret.write_text(
+                "apiVersion: v1\n"
+                "kind: Secret\n"
+                "metadata:\n"
+                "  name: cluster-secrets\n"
+                "stringData:\n"
+                "  SECRET_DOMAIN: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\n"
+                "  SECRET_CUSTOM_URL: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\n"
+                "sops:\n"
+                "  version: 3.11.0\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"PATH": "/fixture/bin"}, clear=True):
+                environment = MODULE.strict_environment(repo)
+            self.assertEqual(
+                environment,
+                {
+                    "PATH": "/fixture/bin",
+                    "SECRET_DOMAIN": "example.invalid",
+                    "SECRET_CUSTOM_URL": "https://example.invalid/repo.git",
+                },
+            )
+            self.assertNotIn("SECRET_DOMAIN_TWO", environment)
+
+    def test_missing_or_empty_cluster_secrets_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            with self.assertRaisesRegex(MODULE.DiscoveryError, "missing"):
+                MODULE.load_cluster_secret_keys(repo)
+            secret = repo / "kubernetes" / "components" / "sops" / "cluster-secrets.sops.yaml"
+            secret.parent.mkdir(parents=True)
+            secret.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.DiscoveryError, "no stringData/data substitution keys"):
+                MODULE.load_cluster_secret_keys(repo)
 
     def test_discovery_uses_the_strict_environment(self) -> None:
         environment = {"PATH": "/fixture/bin", "SECRET_DOMAIN": "example.invalid"}

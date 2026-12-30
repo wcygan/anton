@@ -75,9 +75,8 @@ fresh extraction directories so older files do not contaminate a new snapshot.
 - Enumerate current public backends across namespaces before restricting edge
   traffic. Anton's public source tree can omit externally owned applications
   synced via `flux-system/auxiliary`. Account for DNS, origin listener ports,
-  xDS, probes, metrics, and effective provider configuration. The
-  [proposal guide](../../../../.codex-security/proposals/README.md) records the
-  staged rollout; recheck its dated inventory before use.
+  xDS, probes, metrics, and effective provider configuration before drafting
+  or changing edge egress policies.
 - Prefer a narrow destination ingress repair when it addresses the confirmed
   path. Broad edge egress hardening needs a separate connectivity inventory and
   the one-workload-at-a-time acceptance in ADR 0029.
