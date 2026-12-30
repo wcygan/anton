@@ -28,7 +28,7 @@ TAILSCALE = {name: f"100.64.0.{index}" for index, name in enumerate(INVENTORY, s
 TALOS = "v1.14.4"
 KUBERNETES = "v1.37.1"
 CREATED = "2026-10-23T00:00:00Z"
-TALOS_VERBS = {("get",), ("ls",), ("read",), ("etcd", "members"), ("etcd", "status")}
+TALOS_VERBS = {("get",), ("ls",), ("etcd", "members"), ("etcd", "status")}
 
 
 def _index(node: str) -> int:
@@ -283,17 +283,15 @@ def _talos(state: dict[str, Any], argv: list[str]) -> tuple[int, str, str]:
                    "RAFT APPLIED INDEX", "LEARNER", "PROTOCOL", "STORAGE", "ERRORS"]
         return code, _table(headers, rows), err
     if verb == ("ls",):
-        rows = [
-            [address, mode, "0", "0", "100", "Dec 29 12:34:31", "system_u:object_r:cni_conf_t:s0", name]
-            for address in answered for name, mode in state["talos"][address]["cni_dir"]
-        ]
+        rows = []
+        for address in answered:
+            for item in state["talos"][address]["cni_dir"]:
+                name, mode = item[0], item[1]
+                size = str(item[2]) if len(item) > 2 else "100"
+                rows.append([address, mode, "0", "0", size, "Dec 29 12:34:31", "system_u:object_r:cni_conf_t:s0", name])
         if not rows:
             return code, "", err
         return code, _table(["NODE", "MODE", "UID", "GID", "SIZE(B)", "LASTMOD", "LABEL", "NAME"], rows), err
-    if verb == ("read",):
-        if not answered:
-            return code, "", err
-        return 0, state["talos"][answered[0]]["cilium_conf"], ""
     raise ValueError(f"unhandled talosctl verb {verb}")
 
 

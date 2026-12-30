@@ -11,6 +11,7 @@ Uses only the Python standard library plus the repo's pinned `yq`, `sops`, and
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -47,13 +48,16 @@ def run_cmd(
     merged_env = dict(os.environ)
     if env:
         merged_env.update(env)
+    io_kwargs: dict[str, Any] = (
+        {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    )
     proc = subprocess.run(
         list(argv),
-        input=stdin,
         capture_output=True,
         text=True,
         env=merged_env,
         check=False,
+        **io_kwargs,
     )
     return CommandResult(proc.returncode, proc.stdout, proc.stderr)
 
@@ -111,10 +115,17 @@ def substitute_vars(text: str, variables: Mapping[str, str], *, source: str) -> 
 def load_env_vars(
     talos_dir: Path,
     *,
+    offline: bool = False,
     sops_env: Mapping[str, str] | None = None,
     runner: Runner = run_cmd,
 ) -> dict[str, str]:
-    """Load non-secret talenv.yaml and optional SOPS-encrypted talenv.sops.yaml."""
+    """Load non-secret talenv.yaml and optional SOPS-encrypted talenv.sops.yaml.
+
+    In offline mode (CI validation with no age.key), top-level keys from
+    talenv.sops.yaml (excluding the `sops` metadata block) are populated with
+    deterministic dummy values so templates expand while still failing closed on
+    undefined variables.
+    """
     merged: dict[str, str] = {}
     plain = talos_dir / "talenv.yaml"
     if plain.is_file():
@@ -125,14 +136,20 @@ def load_env_vars(
                     merged[str(key)] = str(value)
     encrypted = talos_dir / "talenv.sops.yaml"
     if encrypted.is_file():
-        decrypted = _require_ok(
-            runner(["sops", "-d", str(encrypted)], None, sops_env),
-            f"sops decrypt {encrypted.name}",
-        )
-        for doc in yaml_to_docs(decrypted, runner=runner):
-            for key, value in doc.items():
-                if value is not None:
-                    merged[str(key)] = str(value)
+        if offline:
+            for doc in yaml_to_docs(encrypted.read_text(encoding="utf-8"), runner=runner):
+                for key in doc:
+                    if str(key) != "sops":
+                        merged[str(key)] = f"offline-dummy-{key}"
+        else:
+            decrypted = _require_ok(
+                runner(["sops", "-d", str(encrypted)], None, sops_env),
+                f"sops decrypt {encrypted.name}",
+            )
+            for doc in yaml_to_docs(decrypted, runner=runner):
+                for key, value in doc.items():
+                    if value is not None:
+                        merged[str(key)] = str(value)
     return merged
 
 
@@ -365,6 +382,95 @@ def build_talosconfig(
     return docs_to_yaml([tc], runner=runner)
 
 
+def mint_reader_talosconfig(
+    secret_yaml: str,
+    *,
+    cluster_name: str,
+    control_plane_ips: Sequence[str],
+    all_node_ips: Sequence[str],
+    work_dir: Path,
+    runner: Runner = run_cmd,
+) -> str:
+    """Mint an offline least-privilege os:reader talosconfig signed by certs.os."""
+    docs = yaml_to_docs(secret_yaml, runner=runner)
+    if not docs:
+        raise GenConfigError("secrets bundle was empty")
+    os_ca = ((docs[0].get("certs") or {}).get("os")) or {}
+    crt_b64 = os_ca.get("crt")
+    key_b64 = os_ca.get("key")
+    if not isinstance(crt_b64, str) or not isinstance(key_b64, str):
+        raise GenConfigError("secrets bundle missing certs.os.{crt,key}")
+
+    ca_crt = base64.b64decode(crt_b64)
+    ca_key = base64.b64decode(key_b64)
+    ca_crt_path = work_dir / "os-ca.crt"
+    ca_key_path = work_dir / "os-ca.key"
+    client_key_path = work_dir / "reader.key"
+    client_csr_path = work_dir / "reader.csr"
+    client_crt_path = work_dir / "reader.crt"
+    ext_path = work_dir / "reader-ext.cnf"
+
+    ca_crt_path.write_bytes(ca_crt)
+    os.chmod(ca_crt_path, 0o600)
+    ca_key_path.write_bytes(ca_key)
+    os.chmod(ca_key_path, 0o600)
+    ext_path.write_text(
+        "basicConstraints=CA:FALSE\n"
+        "keyUsage=critical,digitalSignature\n"
+        "extendedKeyUsage=clientAuth\n",
+        encoding="utf-8",
+    )
+
+    _require_ok(
+        runner(["openssl", "ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", str(client_key_path)], None, None),
+        "openssl ecparam (os:reader key)",
+    )
+    os.chmod(client_key_path, 0o600)
+    _require_ok(
+        runner(["openssl", "req", "-new", "-key", str(client_key_path), "-subj", "/O=os:reader", "-out", str(client_csr_path)], None, None),
+        "openssl req (os:reader CSR)",
+    )
+    _require_ok(
+        runner(
+            [
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                str(client_csr_path),
+                "-CA",
+                str(ca_crt_path),
+                "-CAkey",
+                str(ca_key_path),
+                "-CAcreateserial",
+                "-out",
+                str(client_crt_path),
+                "-days",
+                "365",
+                "-extfile",
+                str(ext_path),
+            ],
+            None,
+            None,
+        ),
+        "openssl x509 (sign os:reader cert)",
+    )
+
+    tc = {
+        "context": cluster_name,
+        "contexts": {
+            cluster_name: {
+                "endpoints": list(control_plane_ips),
+                "nodes": list(all_node_ips),
+                "ca": base64.b64encode(ca_crt).decode("ascii"),
+                "crt": base64.b64encode(client_crt_path.read_bytes()).decode("ascii"),
+                "key": base64.b64encode(client_key_path.read_bytes()).decode("ascii"),
+            }
+        },
+    }
+    return docs_to_yaml([tc], runner=runner)
+
+
 def generate_configs(
     talos_dir: Path,
     *,
@@ -372,21 +478,24 @@ def generate_configs(
     only_nodes: Sequence[str] | None = None,
     validate: bool = True,
     check_only: bool = False,
+    offline: bool = False,
     talos_mode: str = "metal",
     sops_env: Mapping[str, str] | None = None,
     runner: Runner = run_cmd,
 ) -> list[str]:
     """Generate (and optionally validate + write) per-node Talos configs and talosconfig."""
+    if offline:
+        check_only = True
     talos_dir = talos_dir.resolve()
     target_dir = (out_dir or (talos_dir / "clusterconfig")).resolve()
     talconfig_path = talos_dir / "talconfig.yaml"
     talsecret_path = talos_dir / "talsecret.sops.yaml"
     if not talconfig_path.is_file():
         raise GenConfigError(f"missing {talconfig_path}")
-    if not talsecret_path.is_file():
+    if not offline and not talsecret_path.is_file():
         raise GenConfigError(f"missing {talsecret_path}")
 
-    env_vars = load_env_vars(talos_dir, sops_env=sops_env, runner=runner)
+    env_vars = load_env_vars(talos_dir, offline=offline, sops_env=sops_env, runner=runner)
     rendered_talconfig = substitute_vars(
         talconfig_path.read_text(encoding="utf-8"),
         env_vars,
@@ -432,13 +541,21 @@ def generate_configs(
         tmp_path = Path(tmp)
         os.chmod(tmp_path, 0o700)
 
-        # Decrypt talsecret.sops.yaml into ephemeral 0600 file
+        # Obtain secrets bundle (ephemeral dummy bundle in offline CI mode; decrypted talsecret otherwise)
         secret_file = tmp_path / "secrets.yaml"
-        secret_yaml = _require_ok(
-            runner(["sops", "-d", str(talsecret_path)], None, sops_env),
-            f"sops decrypt {talsecret_path.name}",
-        )
-        _write_secure(secret_file, secret_yaml)
+        if offline:
+            _require_ok(
+                runner(["talosctl", "gen", "secrets", "-o", str(secret_file)], None, None),
+                "talosctl gen secrets (offline check)",
+            )
+            os.chmod(secret_file, 0o600)
+            secret_yaml = secret_file.read_text(encoding="utf-8")
+        else:
+            secret_yaml = _require_ok(
+                runner(["sops", "-d", str(talsecret_path)], None, sops_env),
+                f"sops decrypt {talsecret_path.name}",
+            )
+            _write_secure(secret_file, secret_yaml)
 
         base_dir = tmp_path / "base"
         base_dir.mkdir(mode=0o700)
@@ -523,15 +640,15 @@ def generate_configs(
             _require_ok(runner(patch_argv, None, None), f"talosctl machineconfig patch ({hostname})")
 
             if validate:
-                val = runner(["talosctl", "validate", "--config", str(out_tmp), "--mode", talos_mode], None, None)
+                val = runner(["talosctl", "validate", "--config", str(out_tmp), "--mode", talos_mode, "--strict"], None, None)
                 _require_ok(val, f"talosctl validate ({hostname})")
 
             rendered_nodes.append((hostname, out_tmp.read_text(encoding="utf-8")))
-            summaries.append(f"{hostname}: generated ({role}, Talos {talos_version}, K8s {k8s_version}" + (", validated)" if validate else ")"))
+            summaries.append(f"{hostname}: generated ({role}, Talos {talos_version}, K8s {k8s_version}" + (", validated --strict)" if validate else ")"))
 
         cp_ips = [str(n["ipAddress"]) for n in nodes if bool(n.get("controlPlane", False))]
         all_ips = [str(n["ipAddress"]) for n in nodes]
-        talosconfig_text = build_talosconfig(
+        admin_talosconfig_text = build_talosconfig(
             (base_dir / "talosconfig").read_text(encoding="utf-8"),
             cluster_name=cluster_name,
             control_plane_ips=cp_ips,
@@ -540,11 +657,23 @@ def generate_configs(
         )
 
         if not check_only:
+            reader_talosconfig_text = mint_reader_talosconfig(
+                secret_yaml,
+                cluster_name=cluster_name,
+                control_plane_ips=cp_ips,
+                all_node_ips=all_ips,
+                work_dir=tmp_path,
+                runner=runner,
+            )
             target_dir.mkdir(parents=True, exist_ok=True)
             for hostname, content in rendered_nodes:
                 _write_secure(target_dir / f"{cluster_name}-{hostname}.yaml", content)
-            _write_secure(target_dir / "talosconfig", talosconfig_text)
-            gitignore_entries = [f"{cluster_name}-{n['hostname']}.yaml" for n in nodes] + ["talosconfig"]
+            _write_secure(target_dir / "talosconfig", reader_talosconfig_text)
+            _write_secure(target_dir / "talosconfig.admin", admin_talosconfig_text)
+            gitignore_entries = [f"{cluster_name}-{n['hostname']}.yaml" for n in nodes] + [
+                "talosconfig",
+                "talosconfig.admin",
+            ]
             (target_dir / ".gitignore").write_text("\n".join(gitignore_entries) + "\n", encoding="utf-8")
 
     return summaries

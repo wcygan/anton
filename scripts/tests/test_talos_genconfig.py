@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +20,9 @@ from talos_genconfig import (  # noqa: E402
     build_talosconfig,
     discover_node_patches,
     disk_selector_cel,
+    generate_configs,
+    load_env_vars,
+    mint_reader_talosconfig,
     resolve_patch_paths,
     substitute_vars,
     transform_base_docs,
@@ -141,6 +146,59 @@ class TalosGenConfigTests(unittest.TestCase):
         parsed = yaml_to_docs(out)[0]
         self.assertEqual(parsed["contexts"]["kubernetes"]["endpoints"], ["192.168.1.98", "192.168.1.99", "192.168.1.100"])
         self.assertEqual(parsed["contexts"]["kubernetes"]["nodes"], ["192.168.1.98", "192.168.1.99", "192.168.1.100"])
+
+    def test_load_env_vars_offline_uses_encrypted_keys_without_sops(self) -> None:
+        env = load_env_vars(REPO / "talos", offline=True)
+        self.assertIn("talosVersion", env)
+        self.assertIn("kubernetesVersion", env)
+        self.assertEqual(env.get("TAILSCALE_AUTHKEY"), "offline-dummy-TAILSCALE_AUTHKEY")
+        self.assertNotIn("sops", env)
+
+    @unittest.skipUnless(shutil.which("talosctl") and shutil.which("yq"), "talosctl and yq required")
+    def test_offline_check_validates_committed_talos_strictly_and_catches_bad_patch(self) -> None:
+        summaries = generate_configs(REPO / "talos", offline=True, only_nodes=["k8s-1"])
+        self.assertEqual(len(summaries), 1)
+        self.assertIn("validated --strict", summaries[0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "talos"
+            shutil.copytree(
+                REPO / "talos",
+                copy_dir,
+                ignore=shutil.ignore_patterns("clusterconfig", "talsecret.sops.yaml"),
+            )
+            bad_patch = copy_dir / "patches" / "global" / "machine-time.yaml"
+            bad_patch.write_text("apiVersion: v1alpha1\nkind: UnknownTalosDoc\nfoo: bar\n", encoding="utf-8")
+            with self.assertRaisesRegex(GenConfigError, "talosctl (machineconfig patch|validate)"):
+                generate_configs(copy_dir, offline=True, only_nodes=["k8s-1"])
+
+    @unittest.skipUnless(
+        shutil.which("talosctl") and shutil.which("openssl") and shutil.which("yq"),
+        "talosctl, openssl, and yq required",
+    )
+    def test_mint_reader_talosconfig_issues_os_reader_subject(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            secret_file = tmp_path / "secrets.yaml"
+            subprocess.check_call(
+                ["talosctl", "gen", "secrets", "-o", str(secret_file)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            tc_yaml = mint_reader_talosconfig(
+                secret_file.read_text(encoding="utf-8"),
+                cluster_name="kubernetes",
+                control_plane_ips=["192.168.1.98"],
+                all_node_ips=["192.168.1.98"],
+                work_dir=tmp_path,
+            )
+            parsed = yaml_to_docs(tc_yaml)[0]
+            import base64
+
+            pem = base64.b64decode(parsed["contexts"]["kubernetes"]["crt"])
+            subj = subprocess.check_output(["openssl", "x509", "-noout", "-subject"], input=pem).decode()
+            self.assertIn("os:reader", subj)
 
 
 if __name__ == "__main__":

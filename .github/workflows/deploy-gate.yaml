@@ -49,6 +49,7 @@ jobs:
             aqua:kubernetes/kubectl
             aqua:mikefarah/yq
             aqua:prometheus/alertmanager
+            aqua:siderolabs/talos
 
       - name: Validate contracts
         run: mise exec -- task contracts:validate

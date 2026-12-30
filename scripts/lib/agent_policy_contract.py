@@ -63,6 +63,7 @@ PROTECTED_KUBECTL_RESOURCES = frozenset(
     }
 )
 SECRET_RESOURCES = frozenset({"secret", "secrets"})
+TALOS_MACHINECONFIG_RESOURCES = frozenset({"machineconfig", "machineconfigs", "mc"})
 
 
 def _resource_names(token: str) -> tuple[str, ...]:
@@ -117,8 +118,12 @@ def _cluster_destructive_reason(operation: CommandOperation) -> str | None:
     if operation.binary == "talosctl":
         if operation.subcommand == "reset":
             return "talosctl reset wipes a Talos node."
-        if operation.subcommand == "apply-config":
+        if operation.subcommand in {"apply-config", "apply"}:
             return "talosctl apply-config changes node configuration."
+        if operation.subcommand == "rotate-ca":
+            return "talosctl rotate-ca rotates cluster certificate authorities."
+        if operation.subcommand in {"patch", "edit"}:
+            return f"talosctl {operation.subcommand} mutates live node configuration."
     if operation.binary == "flux":
         if operation.subcommand == "uninstall":
             return "flux uninstall removes Flux."
@@ -156,8 +161,18 @@ def _cluster_destructive_reason(operation: CommandOperation) -> str | None:
     return None
 
 
-def _secret_output_operation(operation: CommandOperation) -> bool:
-    return (
+def _has_stdout_output_flag(operation: CommandOperation) -> bool:
+    args = operation.arguments
+    for index, token in enumerate(args):
+        if token in {"-o", "--output", "--output-file"} and index + 1 < len(args) and args[index + 1] == "-":
+            return True
+        if token in {"-o-", "-o=-", "--output=-", "--output-file=-"}:
+            return True
+    return False
+
+
+def _secret_output_reason(operation: CommandOperation) -> str | None:
+    if (
         operation.binary == "kubectl"
         and operation.subcommand == "get"
         and any(
@@ -166,7 +181,66 @@ def _secret_output_operation(operation: CommandOperation) -> bool:
             for resource in _resource_names(token)
         )
         and DANGEROUS_SECRET_OUTPUT.search(" ".join(operation.arguments)) is not None
-    )
+    ):
+        return (
+            "kubectl Secret output would expose .data values; use ExternalSecret "
+            "status or describe, or obtain explicit approval with "
+            "ANTON_ALLOW_SECRET_READ=1."
+        )
+    if operation.binary == "talosctl":
+        sub = operation.subcommand
+        if (
+            sub in {"get", "g"}
+            and any(
+                resource in TALOS_MACHINECONFIG_RESOURCES
+                for token in operation.positionals[1:]
+                for resource in _resource_names(token)
+            )
+            and DANGEROUS_SECRET_OUTPUT.search(" ".join(operation.arguments)) is not None
+        ):
+            return (
+                "talosctl get machineconfig structured output exposes cluster PKI and tokens; "
+                "use table output or the default os:reader TALOSCONFIG, or obtain explicit approval "
+                "with ANTON_ALLOW_SECRET_READ=1."
+            )
+        if sub == "rotate-ca":
+            return (
+                "talosctl rotate-ca prints old and new CA private keys to stdout; "
+                "use a sealed/filtered wrapper with explicit approval (ANTON_ALLOW_SECRET_READ=1)."
+            )
+        if sub in {"apply-config", "apply"} and _has_flag(operation, "--dry-run"):
+            return (
+                "talosctl apply-config --dry-run prints unredacted PKI diffs to stderr; "
+                "use `mise exec -- task talos:check-config` or obtain explicit approval "
+                "with ANTON_ALLOW_SECRET_READ=1."
+            )
+        if (
+            sub == "gen"
+            and len(operation.positionals) > 1
+            and operation.positionals[1] in {"secrets", "config"}
+            and _has_stdout_output_flag(operation)
+        ):
+            return (
+                "talosctl gen writing secrets/config to stdout exposes private keys; "
+                "write to a 0600 file or obtain explicit approval with ANTON_ALLOW_SECRET_READ=1."
+            )
+        if sub == "kubeconfig" and "-" in operation.arguments:
+            return (
+                "talosctl kubeconfig writing to stdout exposes admin client keys; "
+                "write to a 0600 file or obtain explicit approval with ANTON_ALLOW_SECRET_READ=1."
+            )
+        if sub == "config" and len(operation.positionals) > 1 and operation.positionals[1] == "new" and "-" in operation.arguments:
+            return (
+                "talosctl config new writing to stdout exposes client keys; "
+                "write to a 0600 file or obtain explicit approval with ANTON_ALLOW_SECRET_READ=1."
+            )
+    if operation.binary == "sops":
+        if _has_flag(operation, "-d", "--decrypt") or operation.subcommand == "decrypt":
+            return (
+                "sops decrypt writes plaintext secrets to stdout; use `sops filestatus` or "
+                "`sops <file>`, or obtain explicit approval with ANTON_ALLOW_SECRET_READ=1."
+            )
+    return None
 
 
 def destructive_command_violation(command: str) -> PolicyViolation | None:
@@ -187,13 +261,9 @@ def secret_output_violation(command: str) -> PolicyViolation | None:
     if not command or SECRET_OVERRIDE.match(command):
         return None
     for operation in classify_command(command):
-        if _secret_output_operation(operation):
-            return PolicyViolation(
-                "command.secret-output",
-                "kubectl Secret output would expose .data values; use ExternalSecret "
-                "status or describe, or obtain explicit approval with "
-                "ANTON_ALLOW_SECRET_READ=1.",
-            )
+        reason = _secret_output_reason(operation)
+        if reason:
+            return PolicyViolation("command.secret-output", reason)
     return None
 
 
@@ -255,7 +325,7 @@ def yaml_file_violation(path: Path, root: Path) -> PolicyViolation | None:
     if not shutil.which("yq"):
         return None
     try:
-        result = subprocess.run(["yq", ".", str(path)], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(["yq", ".", str(path)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode == 0:

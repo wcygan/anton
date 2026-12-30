@@ -48,10 +48,12 @@ class TalosHealthTests(unittest.TestCase):
     def test_health_uses_management_while_client_uses_tailscale(self):
         result, calls = self.run_health(list(reversed(self.nodes())))
         self.assertEqual(result.returncode, 0, result.stderr)
-        health = [line for line in calls.splitlines() if " health " in line]
-        self.assertEqual(len(health), 1)
-        self.assertIn("--endpoints 100.64.0.1 --nodes 100.64.0.1", health[0])
-        self.assertIn("--control-plane-nodes 192.168.1.98,192.168.1.99,192.168.1.100", health[0])
+        etcd_status = [line for line in calls.splitlines() if " etcd status " in line]
+        self.assertEqual(len(etcd_status), 1)
+        self.assertIn("--endpoints 100.64.0.1 --nodes 192.168.1.98,192.168.1.99,192.168.1.100", etcd_status[0])
+        machine_status = [line for line in calls.splitlines() if " get machinestatus " in line]
+        self.assertEqual(len(machine_status), 1)
+        self.assertIn("--endpoints 100.64.0.1 --nodes 192.168.1.98,192.168.1.99,192.168.1.100", machine_status[0])
 
     def test_invalid_inventory_fails_before_talos_calls(self):
         for invalid in ("missing", "unexpected", "duplicate", "storage", "worker"):

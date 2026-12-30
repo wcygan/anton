@@ -65,20 +65,20 @@ tasks:
       - which python3 kubectl talosctl
 
   generate-config:
-    desc: Generate and validate Talos configuration
+    desc: Generate and validate Talos configuration (writes os:reader talosconfig + talosconfig.admin)
     dir: '{{.ROOT_DIR}}'
-    cmd: env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
+    cmd: uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
     preconditions:
       - test -f {{.TALOS_DIR}}/talconfig.yaml
       - test -f {{.TALOS_DIR}}/talsecret.sops.yaml
       - test -f {{.ROOT_DIR}}/.sops.yaml
       - test -f {{.SOPS_AGE_KEY_FILE}}
-      - which uv talosctl sops yq
+      - which uv openssl talosctl sops yq
 
   check-config:
     desc: Generate and validate Talos configuration without writing clusterconfig/
     dir: '{{.ROOT_DIR}}'
-    cmd: env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py --check
+    cmd: uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py --check
     preconditions:
       - test -f {{.TALOS_DIR}}/talconfig.yaml
       - test -f {{.TALOS_DIR}}/talsecret.sops.yaml
@@ -90,7 +90,7 @@ tasks:
     desc: Apply Talos config to a node [IP=required]
     dir: '{{.TALOS_DIR}}'
     cmd: >-
-      talosctl --talosconfig {{.TALOSCONFIG}}
+      talosctl --talosconfig {{.TALOSCONFIG_ADMIN}}
       --nodes {{.IP}}
       apply-config --mode={{.MODE}}
       --file {{.TALOS_DIR}}/clusterconfig/{{.CLUSTER_NAME}}-{{.HOSTNAME}}.yaml
@@ -104,16 +104,16 @@ tasks:
       vars: [IP]
     preconditions:
       - test -f {{.TALOS_DIR}}/clusterconfig/{{.CLUSTER_NAME}}-{{.HOSTNAME}}.yaml
-      - talosctl --nodes {{.IP}} get machineconfig
-      - talosctl config info
-      - test -f {{.TALOSCONFIG}}
+      - talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes {{.IP}} get machineconfig
+      - talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} config info
+      - test -f {{.TALOSCONFIG_ADMIN}}
       - which talosctl yq
 
   upgrade-node:
     desc: Upgrade Talos on a single node [IP=required]
     dir: '{{.TALOS_DIR}}'
     cmd: >-
-      talosctl --talosconfig {{.TALOSCONFIG}}
+      talosctl --talosconfig {{.TALOSCONFIG_ADMIN}}
       --nodes {{.IP}}
       upgrade --image='{{.TALOS_IMAGE}}:{{.TALOS_VERSION}}' --timeout=15m
     vars:
@@ -124,16 +124,16 @@ tasks:
     requires:
       vars: [IP]
     preconditions:
-      - talosctl --nodes {{.IP}} get machineconfig
-      - talosctl config info
-      - test -f {{.TALOSCONFIG}}
+      - talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes {{.IP}} get machineconfig
+      - talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} config info
+      - test -f {{.TALOSCONFIG_ADMIN}}
       - which kubectl talosctl yq
 
   upgrade-k8s:
     desc: Upgrade Kubernetes
     dir: '{{.TALOS_DIR}}'
     cmd: >-
-      talosctl --talosconfig {{.TALOSCONFIG}}
+      talosctl --talosconfig {{.TALOSCONFIG_ADMIN}}
       --nodes {{.TARGET_NODE}}
       upgrade-k8s --to '{{.KUBERNETES_VERSION}}' --with-docs=false --with-examples=false
     vars:
@@ -147,8 +147,8 @@ tasks:
             yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' {{.TALOS_DIR}}/talconfig.yaml
           fi
     preconditions:
-      - talosctl config info
-      - test -f {{.TALOSCONFIG}}
+      - talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} config info
+      - test -f {{.TALOSCONFIG_ADMIN}}
       - which talosctl yq
 
   reset:
@@ -156,12 +156,12 @@ tasks:
     dir: '{{.TALOS_DIR}}'
     prompt: This will destroy your cluster and reset the nodes back to maintenance mode... continue?
     cmd: >-
-      talosctl --talosconfig {{.TALOSCONFIG}}
+      talosctl --talosconfig {{.TALOSCONFIG_ADMIN}}
       --nodes {{.ALL_NODES}}
       reset --reboot {{- if eq .CLI_FORCE false }} --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL{{ end }} --graceful=false --wait=false
     vars:
       ALL_NODES:
         sh: yq -e '[.nodes[].ipAddress] | join(",")' {{.TALOS_DIR}}/talconfig.yaml
     preconditions:
-      - test -f {{.TALOSCONFIG}}
+      - test -f {{.TALOSCONFIG_ADMIN}}
       - which talosctl yq

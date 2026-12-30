@@ -59,7 +59,7 @@ If anything is unhealthy, FIX FIRST.
    mise exec -- task talos:generate-config
    mise exec -- task talos:check-config
    ```
-   The output lands in `talos/clusterconfig/kubernetes-<hostname>.yaml` (gitignored). Eyeball it before applying.
+   The output lands in `talos/clusterconfig/kubernetes-<hostname>.yaml` (gitignored, contains cluster PKI — do not dump or read it directly; rely on `talosctl validate --strict` from `talos:generate-config` and review source patches in `talos/` instead).
 4. **Boot the new hardware** off a Talos maintenance image at the same `talosVersion` pinned in `talos/talenv.yaml`. The node will sit in maintenance mode waiting for a config push.
 5. **Apply over the insecure API:**
    ```sh

@@ -126,12 +126,15 @@ fi
 health_ok=1
 for spec in "${reachable_nodes[@]}"; do
     ip="$(node_ip "${spec}")"
-    log info "Running server-side Talos health check" "endpoint=${ip}"
-    if talos health --endpoints "${ip}" --nodes "${ip}" --control-plane-nodes "${CONTROL_PLANE_NODES}" --wait-timeout "${TALOS_HEALTH_TIMEOUT:-20s}"; then
+    log info "Running read-only Talos cluster checks (os:reader)" "endpoint=${ip}"
+    if talos get machinestatus --endpoints "${ip}" --nodes "${CONTROL_PLANE_NODES}" \
+        && talos etcd members --endpoints "${ip}" --nodes "${ip}" \
+        && talos etcd status --endpoints "${ip}" --nodes "${CONTROL_PLANE_NODES}" \
+        && talos service --endpoints "${ip}" --nodes "${CONTROL_PLANE_NODES}"; then
         health_ok=0
         break
     fi
-    log warn "Talos health endpoint did not complete" "endpoint=${ip}"
+    log warn "Talos cluster checks did not complete" "endpoint=${ip}"
 done
 
 if [[ "${health_ok}" -ne 0 ]]; then

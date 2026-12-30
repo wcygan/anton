@@ -203,6 +203,56 @@ class AgentPolicyAdapterTests(unittest.TestCase):
         self.assertEqual(claude.returncode, 2, claude.stderr)
         self.assertEqual(codex.returncode, 2, codex.stderr)
 
+    def test_talos_and_sops_secret_output_blocked_by_both_adapters(self) -> None:
+        for command in (
+            "talosctl get machineconfig v1alpha1 -o yaml",
+            "talosctl g mc -o json",
+            "talosctl rotate-ca --dry-run=true",
+            "talosctl apply-config --dry-run --file talos/clusterconfig/kubernetes-k8s-1.yaml",
+            "talosctl apply --dry-run -f machine.yaml",
+            "talosctl gen secrets -o -",
+            "talosctl kubeconfig -",
+            "sops -d talos/talsecret.sops.yaml",
+            "mise exec -- sops --decrypt talos/talenv.sops.yaml",
+        ):
+            with self.subTest(command=command):
+                payload = {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": command},
+                    "cwd": str(REPO),
+                }
+                claude = run_hook(CLAUDE / "guard_secret_leak.py", payload)
+                codex = run_hook(CODEX, payload, "pre")
+                self.assertEqual(claude.returncode, 2, claude.stderr)
+                self.assertEqual(codex.returncode, 2, codex.stderr)
+
+    def test_safe_talos_and_sops_commands_remain_allowed(self) -> None:
+        for command in (
+            "talosctl get machineconfig",
+            "talosctl --talosconfig ./talos/clusterconfig/talosconfig etcd status",
+            "sops filestatus talos/talsecret.sops.yaml",
+            "sops updatekeys --yes talos/talenv.sops.yaml",
+        ):
+            with self.subTest(command=command):
+                payload = {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": command},
+                    "cwd": str(REPO),
+                }
+                claude = run_hook(CLAUDE / "guard_secret_leak.py", payload)
+                codex = run_hook(CODEX, payload, "pre")
+                self.assertEqual(claude.returncode, 0, claude.stderr)
+                self.assertEqual(codex.returncode, 0, codex.stderr)
+
+    def test_talos_apply_alias_and_rotate_ca_require_destructive_approval(self) -> None:
+        for command in (
+            "talosctl apply --mode=auto -f machine.yaml",
+            "talosctl rotate-ca --dry-run=false",
+            "talosctl patch mc -p @patch.yaml",
+        ):
+            with self.subTest(command=command):
+                self.assert_command_blocked_by_both(command)
+
     def test_protected_credential_set_is_shared(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

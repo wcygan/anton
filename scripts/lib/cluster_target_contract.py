@@ -149,6 +149,7 @@ FLAGS_WITH_ARG = frozenset(
         "--kuberc",
         "--log-flush-frequency",
         "--mode",
+        "--output-file",
         "--password",
         "--profile",
         "--profile-output",
@@ -199,7 +200,7 @@ DIRECT_WRAPPERS = frozenset(
     {"env", "command", "mise", "exec", "nohup", "nice", "timeout", "time"}
 )
 CLUSTER_BINARIES = frozenset({"kubectl", "talosctl", "flux"})
-POLICY_BINARIES = frozenset({"task", "helmfile", "rm"})
+POLICY_BINARIES = frozenset({"task", "helmfile", "rm", "sops"})
 GUARDED_BINARIES = CLUSTER_BINARIES | POLICY_BINARIES
 SHELL_STATE_BINARIES = frozenset({"cd", "pushd", "popd", "export", "unset"})
 TARGET_ENVIRONMENT = frozenset(
@@ -282,7 +283,7 @@ def run_stdout(command: list[str]) -> str | None:
     if not shutil.which(command[0]):
         return None
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None

@@ -31,7 +31,7 @@ def main() -> int:
     violation = secret_output_violation(command)
     if not violation:
         return 0
-    print(f"Blocked kubectl Secret output.\n→ {violation.message}", file=sys.stderr)
+    print(f"Blocked secret-bearing output.\n→ {violation.message}", file=sys.stderr)
     return 2
 
 

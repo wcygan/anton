@@ -8,7 +8,7 @@ tasks:
     dir: '{{.TALOS_DIR}}'
     cmds:
       - '[ -f talsecret.sops.yaml ] || talosctl gen secrets -o - | sops --filename-override talos/talsecret.sops.yaml --encrypt /dev/stdin > talsecret.sops.yaml'
-      - env -u VIRTUAL_ENV uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
+      - uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
       - |
         cluster_name=$(yq -e '.clusterName' talconfig.yaml)
         while IFS=$'\t' read -r hostname ip; do
@@ -16,10 +16,10 @@ tasks:
         done < <(yq -e '.nodes[] | [.hostname, .ipAddress] | @tsv' talconfig.yaml)
       - |
         first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
-        until talosctl --talosconfig {{.TALOSCONFIG}} --nodes "$first_cp" --endpoints "$first_cp" bootstrap; do sleep 10; done
+        until talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes "$first_cp" --endpoints "$first_cp" bootstrap; do sleep 10; done
       - |
         first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
-        until talosctl --talosconfig {{.TALOSCONFIG}} --nodes "$first_cp" --endpoints "$first_cp" kubeconfig {{.ROOT_DIR}} --force; do sleep 10; done
+        until talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes "$first_cp" --endpoints "$first_cp" kubeconfig {{.ROOT_DIR}} --force; do sleep 10; done
     preconditions:
       - test -f {{.ROOT_DIR}}/.sops.yaml
       - test -f {{.SOPS_AGE_KEY_FILE}}

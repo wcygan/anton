@@ -60,13 +60,16 @@ class Kubectl:
             command.extend(["--context", self.context])
         command.extend([f"--request-timeout={request_timeout:.1f}s", *args])
         try:
+            io_kwargs: dict[str, Any] = (
+                {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+            )
             result = subprocess.run(
                 command,
-                input=stdin,
                 capture_output=True,
                 text=True,
                 timeout=remaining,
                 check=False,
+                **io_kwargs,
             )
         except subprocess.TimeoutExpired as exc:
             raise DrainError("kubectl command exceeded the remaining overall timeout") from exc

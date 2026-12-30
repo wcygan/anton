@@ -123,7 +123,7 @@ class HealthyClusterTests(unittest.TestCase):
                 self.assertEqual(argv[1:6:2], ["--talosconfig", "-e", "-n"])
                 self.assertEqual(argv[4], TAILSCALE["k8s-1"])
                 talos_verbs.add(tuple(argv[7:9]) if argv[7] == "etcd" else (argv[7],))
-        self.assertEqual(talos_verbs, {("get",), ("ls",), ("read",), ("etcd", "members"), ("etcd", "status")})
+        self.assertEqual(talos_verbs, {("get",), ("ls",), ("etcd", "members"), ("etcd", "status")})
 
     def test_mutating_commands_are_refused_before_they_run(self) -> None:
         runner = FakeRunner(healthy())
@@ -338,10 +338,10 @@ class CniTests(unittest.TestCase):
             ("stray Multus config", lambda node: node["cni_dir"].append(["00-multus.conf", "-rw-------"]),
              "unexpected /etc/cni/net.d/00-multus.conf"),
             ("missing Cilium config", lambda node: node["cni_dir"].pop(1), "05-cilium.conflist is missing"),
-            ("wrong plugin type", lambda node: node.update(cilium_conf=json.dumps({"name": "cilium", "plugins": [{"type": "bridge"}]})),
-             "has primary plugin type 'bridge', expected 'cilium-cni'"),
-            ("wrong cni name", lambda node: node.update(cilium_conf=json.dumps({"name": "other", "plugins": [{"type": "cilium-cni"}]})),
-             "has name 'other', expected 'cilium'"),
+            ("directory instead of file", lambda node: node["cni_dir"].__setitem__(1, ["05-cilium.conflist", "drwxr-xr-x"]),
+             "05-cilium.conflist is not a regular file"),
+            ("empty Cilium config", lambda node: node["cni_dir"].__setitem__(1, ["05-cilium.conflist", "-rw-------", "0"]),
+             "05-cilium.conflist is empty"),
         )
         for name, mutate, message in cases:
             with self.subTest(case=name):

@@ -54,6 +54,17 @@ class AntonPolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("Secret output", result.stderr)
 
+    def test_blocks_talos_and_sops_secret_leaks(self) -> None:
+        for command in (
+            "talosctl get mc -o yaml",
+            "talosctl rotate-ca --dry-run=true",
+            "talosctl apply-config --dry-run -f machine.yaml",
+            "sops -d talos/talsecret.sops.yaml",
+        ):
+            with self.subTest(command=command):
+                result = run_hook("pre", self.bash(command))
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_cluster_mutation_fails_closed_without_expected_context(self) -> None:
         result = run_hook(
             "pre",

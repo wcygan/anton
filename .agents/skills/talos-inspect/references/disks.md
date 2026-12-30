@@ -60,7 +60,7 @@ Talos doesn't ship `smartctl` in the default image. You have two options:
 ## Disk pressure and free space
 
 ```sh
-$TALOS -n "$K8S1" read /proc/mounts                    # raw mount table
+$TALOS -n "$K8S1" mounts                               # mounted filesystems (os:reader safe)
 $TALOS -n "$K8S1" usage /var                           # space used by path
 $TALOS -n "$K8S1" usage /var/lib/containerd            # images + snapshots
 $TALOS -n "$K8S1" usage /var/lib/kubelet               # kubelet pod volumes
@@ -68,7 +68,7 @@ $TALOS -n "$K8S1" usage /var/lib/kubelet               # kubelet pod volumes
 
 The `EPHEMERAL` partition holds `/var` and is the most common culprit for disk pressure. Top three causes:
 
-1. **Runaway container images** under `/var/lib/containerd`. Kubelet image GC is controlled by `imageGCHighThresholdPercent` in the kubelet config — read via `get machineconfig`, do not edit from here.
+1. **Runaway container images** under `/var/lib/containerd`. Kubelet image GC is controlled by `imageMaximumGCAge` and `evictionHard` in `talos/patches/global/machine-kubelet.yaml` (inspect the committed source patch, not live `machineconfig`).
 2. **Pod ephemeral / `emptyDir` volumes** under `/var/lib/kubelet/pods/*/volumes/`. Anton currently runs with no persistent CSI driver (0 PVCs under ADR 0046), so growth here comes from ephemeral volumes or failed pod cleanup.
 3. **Log floods** from a crash-looping pod writing to `/var/log/pods/*`.
 

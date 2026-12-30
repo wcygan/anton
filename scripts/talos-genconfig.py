@@ -54,6 +54,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Generate and validate in a temp directory without writing clusterconfig/",
     )
     parser.add_argument(
+        "--check-offline",
+        action="store_true",
+        help="Validate Talos config and patches in CI with ephemeral dummy secrets (no age.key required)",
+    )
+    parser.add_argument(
         "--no-validate",
         action="store_true",
         help="Skip `talosctl validate` on generated machine configurations",
@@ -72,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir,
             only_nodes=args.nodes,
             validate=not args.no_validate,
-            check_only=args.check,
+            check_only=args.check or args.check_offline,
+            offline=args.check_offline,
             talos_mode=args.mode,
             sops_env=sops_env or None,
         )
@@ -81,11 +87,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for line in summaries:
         print(line)
-    if args.check:
+    if args.check_offline:
+        print("offline check mode: validated with ephemeral dummy secrets (no files written)")
+    elif args.check:
         print("check mode: no files written")
     else:
         dest = (args.out_dir or (args.talos_dir / "clusterconfig")).resolve()
-        print(f"wrote machine configs and talosconfig to {dest}")
+        print(f"wrote machine configs, os:reader talosconfig, and talosconfig.admin to {dest}")
     return 0
 
 

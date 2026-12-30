@@ -47,7 +47,7 @@ COMMAND_TIMEOUT = 30.0
 MAX_PRINTED_PROBLEMS = 8
 
 KUBECTL_VERBS = frozenset({("get",)})
-TALOSCTL_VERBS = frozenset({("get",), ("ls",), ("read",), ("etcd", "members"), ("etcd", "status")})
+TALOSCTL_VERBS = frozenset({("get",), ("ls",), ("etcd", "members"), ("etcd", "status")})
 
 
 class NotReadOnly(ValueError):
@@ -95,7 +95,14 @@ Runner = Callable[[Sequence[str], float], CommandResult]
 
 def run_command(argv: Sequence[str], timeout: float) -> CommandResult:
     try:
-        result = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(
+            list(argv),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return CommandResult(124, "", f"{argv[0]} timed out after {timeout:.0f}s")
     except OSError as error:
@@ -290,7 +297,6 @@ SOURCE_LABELS = {
     "talos-services": "Talos services",
     "talos-machinestatus": "Talos machine status",
     "talos-cni-dir": f"the {CNI_DIR} listing",
-    "talos-cilium-conf": f"{CNI_DIR}/{CILIUM_CONFIG}",
 }
 
 
@@ -331,7 +337,6 @@ def _talos_fetchers(talos: Talos, plan: Plan) -> dict[str, Callable[[], Observat
         "talos-services": lambda: talos.resources(target, "services"),
         "talos-machinestatus": lambda: talos.resources(target, "machinestatus"),
         "talos-cni-dir": lambda: talos.table(target, ("ls",), "-l", CNI_DIR),
-        "talos-cilium-conf": lambda: talos.text(target, ("read",), f"{CNI_DIR}/{CILIUM_CONFIG}"),
     }
 
 
@@ -718,34 +723,34 @@ def check_control_plane(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcom
 
 def check_cni_config(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
     entries = {
-        row.get("NAME"): row.get("MODE", "")
+        row.get("NAME"): (row.get("MODE", ""), row.get("SIZE(B)", ""))
         for row in snapshot.get("talos-cni-dir")
         if row.get("NAME") not in {".", "..", ""}
     }
     problems = []
     details: dict[str, Any] = {"entries": sorted(entries)}
-    mode = entries.pop(CILIUM_CONFIG, None)
-    if mode is None:
+    cilium_entry = entries.pop(CILIUM_CONFIG, None)
+    if cilium_entry is None:
         problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is missing; containerd has no Cilium CNI config")
-    elif not mode.startswith("-"):
-        problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is not a regular file (mode {mode})")
-    for name, entry_mode in sorted(entries.items()):
+    else:
+        mode, raw_size = cilium_entry
+        if not mode.startswith("-"):
+            problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is not a regular file (mode {mode})")
+        else:
+            try:
+                size = int(raw_size)
+            except (TypeError, ValueError):
+                size = 0
+            details["size_bytes"] = size
+            if size <= 0:
+                problems.append(f"{CNI_DIR}/{CILIUM_CONFIG} is empty (size {raw_size!r})")
+    for name, (entry_mode, _) in sorted(entries.items()):
         if name == "whereabouts.d" and entry_mode.startswith("d"):
             continue
         problems.append(
             f"unexpected {CNI_DIR}/{name}; only {CILIUM_CONFIG} belongs in {CNI_DIR} under exclusive Cilium CNI"
         )
-    if mode is not None and mode.startswith("-"):
-        config = json.loads(snapshot.get("talos-cilium-conf"))
-        cni_name = config.get("name") if isinstance(config, dict) else None
-        plugins = config.get("plugins") if isinstance(config, dict) else None
-        first_type = plugins[0].get("type") if isinstance(plugins, list) and plugins and isinstance(plugins[0], dict) else None
-        details.update(cni_name=cni_name, plugin_type=first_type)
-        if cni_name != "cilium":
-            problems.append(f"{CILIUM_CONFIG} has name {cni_name!r}, expected 'cilium'")
-        if first_type != "cilium-cni":
-            problems.append(f"{CILIUM_CONFIG} has primary plugin type {first_type!r}, expected 'cilium-cni'")
-    return Outcome(f"{CNI_DIR} holds {CILIUM_CONFIG} (cilium-cni)", problems, details)
+    return Outcome(f"{CNI_DIR} holds {CILIUM_CONFIG}", problems, details)
 
 
 def check_cni_daemons(plan: Plan, snapshot: Snapshot, now: datetime) -> Outcome:
@@ -869,7 +874,7 @@ CHECKS = (
     ),
     CheckSpec("talos-services", "Talos services", ("talos-services", "talos-machinestatus"), check_talos_services),
     CheckSpec("control-plane", "Control-plane pods", ("pods",), check_control_plane),
-    CheckSpec("cni-config", "CNI config", ("talos-cni-dir", "talos-cilium-conf"), check_cni_config),
+    CheckSpec("cni-config", "CNI config", ("talos-cni-dir",), check_cni_config),
     CheckSpec("cni-daemons", "CNI daemons", ("pods",), check_cni_daemons),
     CheckSpec("pods", "Pod health", ("pods",), check_pods),
     CheckSpec("flux", "Flux", ("flux",), check_flux),

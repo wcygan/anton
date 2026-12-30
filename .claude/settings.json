@@ -1,4 +1,16 @@
 {
+  "permissions": {
+    "deny": [
+      "Read(talos/clusterconfig/**)",
+      "Grep(talos/clusterconfig/**)",
+      "Read(age.key)",
+      "Grep(age.key)",
+      "Read(github-deploy.key)",
+      "Grep(github-deploy.key)",
+      "Read(cloudflare-tunnel.json)",
+      "Grep(cloudflare-tunnel.json)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {

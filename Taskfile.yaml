@@ -11,6 +11,7 @@ vars:
   TALOS_DIR: '{{.ROOT_DIR}}/talos'
   PRIVATE_DIR: '{{.ROOT_DIR}}/.private'
   TALOSCONFIG: '{{.ROOT_DIR}}/talos/clusterconfig/talosconfig'
+  TALOSCONFIG_ADMIN: '{{.ROOT_DIR}}/talos/clusterconfig/talosconfig.admin'
 
 env:
   KUBECONFIG: '{{.ROOT_DIR}}/kubeconfig'
@@ -82,6 +83,7 @@ tasks:
   contracts:fast:
     desc: Run the static contract validators (seconds; the pre-push hook runs these)
     cmds:
+      - python3 scripts/validate-sops-encryption.py
       - python3 scripts/validate-public-privacy.py
       - python3 scripts/validate-documentation.py
       - python3 scripts/validate-flux-contract.py
@@ -95,9 +97,10 @@ tasks:
     desc: Validate committed cluster operation contracts (the deploy gate runs this)
     cmds:
       - task: contracts:fast
+      - python3 scripts/talos-genconfig.py --check-offline
       - python3 -m unittest discover -s scripts/tests -p 'test_*.py'
     preconditions:
-      - which flux kustomize python3 yq
+      - which flux kustomize python3 talosctl yq
 
   hooks:install:
     desc: Install the pre-push hook that runs contracts:fast on every pushed commit

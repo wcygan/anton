@@ -200,6 +200,7 @@ class DrainNodeTests(unittest.TestCase):
                 *extra,
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             text=True,
             env=env,
             timeout=(timeout + 3) if math.isfinite(timeout) else 5,
