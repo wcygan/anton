@@ -35,7 +35,6 @@ Operators reach the Kubernetes API and each node's Talos API through Tailscale. 
 | Peer image cache | **Spegel** — shares already-pulled OCI layers between nodes' local containerd stores. |
 | Resource metrics | **metrics-server** — live pod and node CPU/memory readings for `kubectl top` and autoscaling. |
 | Configuration reloads | **Reloader** — restarts annotated workloads when a declared Secret or ConfigMap changes. |
-| Monitoring CRDs | **prometheus-operator-crds** — standalone `ServiceMonitor` / `PodMonitor` / `PrometheusRule` CRDs so core charts keep monitoring declarations without an active Prometheus stack. |
 | Inter-node fabric | **10 Gbit SFP+ full-mesh links** — direct `/31` links preserved between nodes at the Talos host layer. |
 
 </div>

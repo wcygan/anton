@@ -99,7 +99,7 @@ spec:
       prometheus:
         enabled: true
         serviceMonitor:
-          enabled: true
+          enabled: false
       replicas: 2
       rollOutPods: true
       resources:
@@ -111,8 +111,7 @@ spec:
     prometheus:
       enabled: true
       serviceMonitor:
-        enabled: true
-        trustCRDsExist: true
+        enabled: false
     rollOutCiliumPods: true
     routingMode: native
     updateStrategy:

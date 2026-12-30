@@ -80,5 +80,5 @@ Hand each bucket to the right next step:
 ## What this layer is NOT
 
 - Not a capacity planner — use `mise exec -- kubectl top nodes` / `kubectl top pods -A` separately for point-in-time usage
-- Not an alerting/SLO dashboard — in-cluster metrics, logs, and alerting were retired under ADR 0046 (only `observability/prometheus-operator-crds` remains)
+- Not an alerting/SLO dashboard — in-cluster metrics, logs, and alerting (including `prometheus-operator-crds`) were retired under ADR 0046
 - Not a place to take action — this skill is read-only

@@ -25,7 +25,7 @@ browser
 - **`TUNNEL_POST_QUANTUM: false`** — must be false when the transport is `http2`; post-quantum is QUIC-only.
 - **Origin: `https://envoy-external.network.svc.cluster.local:443`** for every hostname in the config. `originRequest.http2Origin: true` keeps the connection HTTP/2 end-to-end; `originRequest.originServerName` is set to `external.${SECRET_DOMAIN}` so TLS SNI on the origin leg matches the gateway's cert.
 - **Auth token**: `cloudflare-tunnel-secret` via SOPS (`kubernetes/apps/network/cloudflare-tunnel/app/secret.sops.yaml`).
-- **Health & metrics**: `/ready` on `:8080` is the liveness/readiness probe; `:8080/metrics` exposes Prometheus metrics (chart `ServiceMonitor` parses against `prometheus-operator-crds`, though no in-cluster Prometheus currently scrapes it under ADR 0046).
+- **Health & metrics**: `/ready` on `:8080` is the liveness/readiness probe; `:8080/metrics` exposes Prometheus metrics (`serviceMonitor` is disabled under ADR 0046 because no in-cluster Prometheus stack or CRDs are installed).
 
 ## `config.yaml` ingress list
 

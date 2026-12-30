@@ -58,7 +58,7 @@ class FluxChildDefaultsTests(unittest.TestCase):
                 self.assertEqual(release["spec"], {
                     "interval": "1h",
                     "install": {"crds": "CreateReplace", "strategy": {"name": "RetryOnFailure"}},
-                    "rollback": {"cleanupOnFail": True, "recreate": True},
+                    "rollback": {"cleanupOnFail": True},
                     "upgrade": {
                         "cleanupOnFail": True, "crds": "CreateReplace",
                         "strategy": {"name": "RemediateOnFailure"},

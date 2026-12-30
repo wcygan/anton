@@ -13,9 +13,9 @@ spec:
     replicaCount: 1
     concurrent: 1
     serviceMonitor:
-      enabled: true
+      enabled: false
     grafanaDashboard:
-      enabled: true
+      enabled: false
     # External-secrets gates secret reconciliation cluster-wide; an eviction
     # under pressure stalls every ExternalSecret. Set per-component because
     # the chart does not expose a single global key.

@@ -18,8 +18,3 @@ releases:
     namespace: network
     chart: oci://mirror.gcr.io/envoyproxy/gateway-helm
     version: v1.10.1
-
-  - name: prometheus-operator-crds
-    namespace: observability
-    chart: oci://ghcr.io/prometheus-community/charts/prometheus-operator-crds
-    version: 34.0.0

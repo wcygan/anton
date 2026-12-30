@@ -20,7 +20,7 @@ How to turn a classified PR list into an actionable, batched merge plan. Invoked
 - After each merge: watch Deploy Gate promotion and Flux reconcile, confirm the target HelmRelease goes `Ready=True`, glance at the component's pods for `CrashLoopBackOff`
 - Typical examples: external-dns, app-template, envoy-gateway minor, Spegel, flux-operator group, cert-manager, external-secrets, Cilium minor
 
-**CRD upgrade warning.** Flux does **not** auto-upgrade CRDs for every HelmRelease pattern, and CRD schema changes can break admission or reconciliation. If a minor bump is on a chart that owns CRDs — envoy-gateway, cert-manager, external-secrets, prometheus-operator-crds — flag it in the report so the user can check CRD upgrade notes before merging. Renovate does not check this.
+**CRD upgrade warning.** Flux does **not** auto-upgrade CRDs for every HelmRelease pattern, and CRD schema changes can break admission or reconciliation. If a minor bump is on a chart that owns CRDs — envoy-gateway, cert-manager, external-secrets — flag it in the report so the user can check CRD upgrade notes before merging. Renovate does not check this.
 
 **Read the CHANGELOG.** Renovate does not summarize upstream release notes. For any Tier 2 minor on a CRD-owning chart, recommend a manual release-notes read.
 
@@ -54,7 +54,7 @@ How to turn a classified PR list into an actionable, batched merge plan. Invoked
 
 - **Never** merge a Tier 1 patch and a Tier 4 major in the same sitting. If cluster health degrades after the batch, bisecting which one caused it is painful.
 - **Never** merge two Tier 4 majors back-to-back. Separate them with a full Flux reconcile cycle + cluster health check.
-- **Never** batch a Tier 2 CRD-chart minor with anything else. CRD upgrades on envoy-gateway, cert-manager, external-secrets, or prometheus-operator-crds are single-PR-per-batch events.
+- **Never** batch a Tier 2 CRD-chart minor with anything else. CRD upgrades on envoy-gateway, cert-manager, or external-secrets are single-PR-per-batch events.
 
 ## The "golden hour" rule
 

@@ -23,7 +23,7 @@ spec:
         cpu: "2"
         memory: 1Gi
     serviceMonitor:
-      create: true
+      create: false
     # Disable the chart's web NetworkPolicy — it only opens 8080/9080 and
     # leaves :8081 (health probes) blocked. Pre-k8s-1.36, kubelet probes
     # bypassed NP enforcement on this cluster; post-upgrade they don't,
