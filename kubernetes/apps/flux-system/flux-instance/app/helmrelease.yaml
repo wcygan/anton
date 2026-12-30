@@ -247,11 +247,11 @@ spec:
                 path: /spec/template/spec/containers/0/args/0
                 value: --watch-all-namespaces=false
               - op: test
-                path: /spec/template/spec/containers/0/args/4
-                value: --feature-gates=ObjectLevelWorkloadIdentity=false
-              - op: replace
-                path: /spec/template/spec/containers/0/args/4
-                value: --feature-gates=ObjectLevelWorkloadIdentity=false,CacheSecretsAndConfigMaps=false,DisableConfigWatchers=true
+                path: /spec/template/spec/containers/0/args/3
+                value: --enable-leader-election
+              - op: add
+                path: /spec/template/spec/containers/0/args/-
+                value: --feature-gates=CacheSecretsAndConfigMaps=false,DisableConfigWatchers=true
               - op: add
                 path: /spec/template/spec/containers/0/args/-
                 value: --no-cross-namespace-refs=true

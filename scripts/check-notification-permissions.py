@@ -105,7 +105,7 @@ def validate_render(before, after):
     assert '--no-cross-namespace-refs=true' in args
     gates, = [a for a in args if a.startswith('--feature-gates=')]
     assert set(gates.removeprefix('--feature-gates=').split(',')) == {
-        'ObjectLevelWorkloadIdentity=false', 'CacheSecretsAndConfigMaps=false', 'DisableConfigWatchers=true'}
+        'CacheSecretsAndConfigMaps=false', 'DisableConfigWatchers=true'}
     for name in ['watch-all-namespaces', 'feature-gates', 'no-cross-namespace-refs']:
         assert len([a for a in args if a.startswith('--' + name + '=')]) == 1
     assert any(e['name'] == 'RUNTIME_NAMESPACE' and e['valueFrom']['fieldRef']['fieldPath'] == 'metadata.namespace'
