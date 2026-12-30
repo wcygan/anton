@@ -59,7 +59,7 @@ Then use the guide for that layer:
 
 Rebuilding Anton from scratch requires both committed repository sources (`talos/`, `bootstrap/helmfile.d/`, and `kubernetes/apps/`) and external operator-held inputs (Talos secrets, the SOPS age identity, 1Password credentials, and upstream OCI charts and images). Git alone cannot prove external availability, and a committed-source audit is not a restore test.
 
-The legacy offline audit script `scripts/check-rebuild-prerequisites.py` was written for the pre-[ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md) storage and registry topology and does not validate the current minimal baseline.
+The current baseline has no in-cluster storage, registry, or persistent workloads, so rebuilding from scratch requires only the committed repository, the encrypted SOPS inputs, `age.key`, and the 1Password service-account token ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)).
 
 ## Changing anything
 

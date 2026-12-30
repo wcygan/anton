@@ -98,9 +98,10 @@ tasks:
     cmds:
       - task: contracts:fast
       - python3 scripts/talos-genconfig.py --check-offline
+      - python3 scripts/validate-manifest-schemas.py
       - python3 -m unittest discover -s scripts/tests -p 'test_*.py'
     preconditions:
-      - which flux kustomize python3 talosctl yq
+      - which flux kubeconform kustomize python3 talosctl yq
 
   hooks:install:
     desc: Install the pre-push hook that runs contracts:fast on every pushed commit

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from scripts.tests.test_edge_egress_proposals import allows, labels_match
+from scripts.tests.network_policy_helpers import allows, labels_match
 
 
 REPO = Path(__file__).resolve().parents[2]
