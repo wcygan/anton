@@ -1,41 +1,93 @@
+---
 name: Deploy Documentation
 
 on:
   push:
-    branches: [ main ]
-    paths:
-      - 'docs/**'
-      - 'scripts/validate-docs-design.py'
-      - 'scripts/tests/test_docs_design.py'
-      - '.github/workflows/docs-deploy.yml'
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  pre-job:
+    name: Docs Pre-Job
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.detect.outputs.changed }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect documentation changes
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pattern='^(docs/|scripts/validate-docs-design\.py$|scripts/tests/test_docs_design\.py$|scripts/validate-documentation\.py$|scripts/validate-public-privacy\.py$|\.github/workflows/docs-deploy\.yml$)'
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+              echo "changed=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            files="$(git diff --name-only HEAD^1 HEAD)"
+          else
+            if [ -z "${BEFORE_SHA}" ] || [ "${BEFORE_SHA}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              echo "changed=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            files="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}")"
+          fi
+
+          if printf '%s\n' "${files}" | grep -Eq "${pattern}"; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+  build:
+    name: Docs Build
+    needs: ["pre-job"]
+    if: ${{ needs.pre-job.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
-          
+          bun-version: "1.4.4"
+
       - name: Install dependencies
         run: |
           cd docs
           bun install --frozen-lockfile
-          
+
       - name: Check public documentation
         run: |
           python3 scripts/validate-documentation.py
@@ -49,22 +101,51 @@ jobs:
         run: |
           cd docs
           bun run build
-          
-      - name: Setup Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
-        
+
       - name: Upload artifact
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: docs/build
 
+  docs-check-status:
+    name: Docs Check Success
+    needs: ["pre-job", "build"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ always() }}
+    steps:
+      - name: Verify docs checks
+        env:
+          PRE_RESULT: ${{ needs.pre-job.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          echo "pre-job=${PRE_RESULT}, build=${BUILD_RESULT}"
+          if [ "${PRE_RESULT}" != "success" ]; then
+            echo "Docs pre-job did not succeed (${PRE_RESULT})" >&2
+            exit 1
+          fi
+          if [ "${BUILD_RESULT}" != "success" ] && [ "${BUILD_RESULT}" != "skipped" ]; then
+            echo "Docs build did not pass or skip (${BUILD_RESULT})" >&2
+            exit 1
+          fi
+
   deploy:
+    name: Deploy Pages
+    needs: ["pre-job", "build"]
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.pre-job.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
     steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
