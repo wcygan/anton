@@ -35,7 +35,7 @@ jobs:
             exit 0
           fi
           files="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "${files}" | grep -Eq '^kubernetes/'; then
+          if grep -Eq '^kubernetes/' <<< "${files}"; then
             echo "any_changed=true" >> "${GITHUB_OUTPUT}"
           else
             echo "any_changed=false" >> "${GITHUB_OUTPUT}"
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # post or update the flux-local diff PR comment
     strategy:
       matrix:
         resources: ["helmrelease", "kustomization"]

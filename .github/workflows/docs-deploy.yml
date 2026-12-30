@@ -58,7 +58,7 @@ jobs:
             files="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}")"
           fi
 
-          if printf '%s\n' "${files}" | grep -Eq "${pattern}"; then
+          if grep -Eq "${pattern}" <<< "${files}"; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
           else
             echo "changed=false" >> "${GITHUB_OUTPUT}"
@@ -135,8 +135,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      pages: write
-      id-token: write
+      pages: write # deploy built documentation artifact to GitHub Pages
+      id-token: write # OIDC token required by actions/deploy-pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

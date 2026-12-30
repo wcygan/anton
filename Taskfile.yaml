@@ -76,26 +76,18 @@ tasks:
   contracts:fast:
     desc: Run the static contract validators (seconds; the pre-push hook runs these)
     cmds:
-      - python3 scripts/validate-sops-encryption.py
-      - python3 scripts/validate-public-privacy.py
-      - python3 scripts/validate-documentation.py
-      - python3 scripts/validate-flux-contract.py
-      - python3 scripts/validate-flux-postbuild-contract.py
-      - python3 scripts/validate-external-secret-contract.py
-      - python3 scripts/validate-target-contract.py
-      - python3 scripts/validate-bootstrap-parity.py
-      - python3 scripts/talos-genconfig.py --check-offline
+      - python3 scripts/run-fast-contracts.py
     preconditions:
-      - which flux kustomize python3 talosctl yq
+      - which actionlint flux kustomize python3 shellcheck talosctl yq zizmor
 
   contracts:validate:
     desc: Validate committed cluster operation contracts (the deploy gate runs this)
     cmds:
       - task: contracts:fast
       - python3 scripts/validate-manifest-schemas.py
-      - python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - python3 scripts/run-tests.py
     preconditions:
-      - which flux kubeconform kustomize python3 talosctl yq
+      - which actionlint flux kubeconform kustomize python3 shellcheck talosctl yq zizmor
 
   hooks:install:
     desc: Install the pre-push hook that runs contracts:fast on every pushed commit

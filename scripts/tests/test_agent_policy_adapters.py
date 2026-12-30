@@ -2,18 +2,38 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO = Path(__file__).resolve().parents[2]
 CLAUDE = REPO / ".claude" / "hooks"
 CODEX = REPO / ".codex" / "hooks" / "anton_policy.py"
+_HOOK_MODULES: dict[Path, types.ModuleType] = {}
+
+
+def _load_hook_module(path: Path) -> types.ModuleType:
+    resolved = path.resolve()
+    module = _HOOK_MODULES.get(resolved)
+    if module is None:
+        name = f"_anton_hook_{resolved.parent.parent.name}_{resolved.stem}"
+        spec = importlib.util.spec_from_file_location(name, resolved)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _HOOK_MODULES[resolved] = module
+    return module
 
 
 def run_hook(
@@ -22,16 +42,27 @@ def run_hook(
     *args: str,
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    merged_env = os.environ.copy()
-    if env:
-        merged_env.update(env)
-    return subprocess.run(
-        ["python3", str(path), *args],
-        input=json.dumps(payload),
-        text=True,
-        capture_output=True,
-        env=merged_env,
-        timeout=10,
+    module = _load_hook_module(path)
+    stdin = io.StringIO(json.dumps(payload))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    argv = [str(path), *args]
+    with contextlib.ExitStack() as stack:
+        if env:
+            stack.enter_context(mock.patch.dict(os.environ, env, clear=False))
+        stack.enter_context(mock.patch.object(sys, "stdin", stdin))
+        stack.enter_context(mock.patch.object(sys, "argv", argv))
+        stack.enter_context(contextlib.redirect_stdout(stdout))
+        stack.enter_context(contextlib.redirect_stderr(stderr))
+        try:
+            returncode = module.main()
+        except SystemExit as exc:
+            returncode = exc.code if isinstance(exc.code, int) else 1
+    return subprocess.CompletedProcess(
+        [sys.executable, str(path), *args],
+        returncode,
+        stdout.getvalue(),
+        stderr.getvalue(),
     )
 
 
@@ -64,6 +95,25 @@ class AgentPolicyAdapterTests(unittest.TestCase):
 
     def test_talos_apply_requires_approval_for_both_adapters(self) -> None:
         self.assert_command_blocked_by_both("talosctl apply-config --mode=auto -f machine.yaml")
+
+    def test_cli_entrypoints_execute_as_subprocesses(self) -> None:
+        payload = json.dumps(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "talosctl apply-config --mode=auto -f machine.yaml"},
+                "cwd": str(REPO),
+            }
+        )
+        for path, args in ((CLAUDE / "guard_destructive.py", ()), (CODEX, ("pre",))):
+            with self.subTest(hook=path.name):
+                result = subprocess.run(
+                    [sys.executable, str(path), *args],
+                    input=payload,
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_direct_wrapper_does_not_bypass_approval(self) -> None:
         for command in (

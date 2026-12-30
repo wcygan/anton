@@ -11,6 +11,7 @@ spec:
   values:
     fullnameOverride: reloader
     reloader:
+      reloadStrategy: annotations
       readOnlyRootFileSystem: true
       podMonitor:
         enabled: false

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import math
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -21,149 +24,74 @@ OPERATOR_UID = "operator-uid"
 OLD_POD_UID = "old-pod-uid"
 NEW_POD_UID = "new-pod-uid"
 
+_SPEC = importlib.util.spec_from_file_location("drain_node", SCRIPT)
+assert _SPEC is not None and _SPEC.loader is not None
+drain_node = importlib.util.module_from_spec(_SPEC)
+sys.modules["drain_node"] = drain_node
+_SPEC.loader.exec_module(drain_node)
 
-FAKE_KUBECTL = r'''#!/usr/bin/env python3
-import json
-import os
-import sys
-from pathlib import Path
 
-state_path = Path(os.environ["FAKE_KUBECTL_STATE"])
-log_path = Path(os.environ["FAKE_KUBECTL_LOG"])
-state = json.loads(state_path.read_text())
-args = sys.argv[1:]
-try:
-    context_index = args.index("--context")
-    actual_context = args[context_index + 1]
-    del args[context_index:context_index + 2]
-except (ValueError, IndexError):
-    actual_context = ""
-args = [arg for arg in args if not arg.startswith("--request-timeout=")]
-stdin = sys.stdin.read()
-with log_path.open("a") as log:
-    log.write(json.dumps({"args": args, "context": actual_context, "stdin": stdin}) + "\n")
+# Overall drain deadline for tests that expect the drain to finish.
+# Tests of deadline expiry pass their own short timeout.
+DEFAULT_TIMEOUT = 30
 
-def emit(value):
-    print(json.dumps(value))
 
-def owner(kind, name, uid):
+def _owner(kind: str, name: str, uid: str) -> dict:
     return {"apiVersion": "apps/v1", "kind": kind, "name": name, "uid": uid, "controller": True}
 
-def pod(name, uid, node, rs_name, rs_uid):
-    metadata = {
-        "name": name, "uid": uid, "labels": {"app": "operator"},
-        "ownerReferences": [owner("ReplicaSet", rs_name, rs_uid)],
+
+def _pod(state: dict, name: str, uid: str, node: str, rs_name: str, rs_uid: str) -> dict:
+    metadata: dict = {
+        "name": name,
+        "uid": uid,
+        "labels": {"app": "operator"},
+        "ownerReferences": [_owner("ReplicaSet", rs_name, rs_uid)],
     }
-    if state.get("deleting_pod") and uid == "old-pod-uid":
+    if state.get("deleting_pod") and uid == OLD_POD_UID:
         metadata["deletionTimestamp"] = "2026-10-19T00:00:00Z"
     return {
-        "apiVersion": "v1", "kind": "Pod",
+        "apiVersion": "v1",
+        "kind": "Pod",
         "metadata": metadata,
         "spec": {"nodeName": node},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},
     }
 
-def deployment(uid):
+
+def _deployment(state: dict, uid: str) -> dict:
     state["deployment_reads"] = state.get("deployment_reads", 0) + 1
     if state.get("evicted"):
         state["recovery_deployment_reads"] = state.get("recovery_deployment_reads", 0) + 1
-    state_path.write_text(json.dumps(state))
-    ready_replicas = 0 if (
-        state.get("evicted")
-        and state["recovery_deployment_reads"] <= state.get("not_ready_recovery_reads", 0)
-    ) else 1
+    ready_replicas = (
+        0
+        if (
+            state.get("evicted")
+            and state["recovery_deployment_reads"] <= state.get("not_ready_recovery_reads", 0)
+        )
+        else 1
+    )
     return {
-        "apiVersion": "apps/v1", "kind": "Deployment",
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
         "metadata": {"name": "operator", "uid": uid, "generation": 2},
         "spec": {
             "replicas": 1,
             "selector": {"matchLabels": {"app": "operator"}},
-            "template": {"spec": {"containers": [{"name": "operator", "env": [
-                {"name": "APISERVER_PROXY", "value": state.get("api_proxy", "true")}
-            ]}]}},
+            "template": {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "operator",
+                            "env": [
+                                {"name": "APISERVER_PROXY", "value": state.get("api_proxy", "true")}
+                            ],
+                        }
+                    ]
+                }
+            },
         },
         "status": {"observedGeneration": 2, "readyReplicas": ready_replicas},
     }
-
-if args == ["config", "current-context"]:
-    print(state.get("context", "tailscale-operator.example.invalid.ts.net"))
-elif args[:3] == ["get", "namespace", "kube-system"]:
-    emit({"metadata": {"name": "kube-system", "uid": state.get("cluster_uid", "cluster-uid")}})
-elif args[:2] == ["get", "node"]:
-    state["node_reads"] = state.get("node_reads", 0) + 1
-    state_path.write_text(json.dumps(state))
-    node_uid = state.get("node_uid", "node-uid")
-    if state.get("node_uid_after_first_read") and state["node_reads"] > 1:
-        node_uid = state["node_uid_after_first_read"]
-    emit({
-        "metadata": {"name": "k8s-2", "uid": node_uid},
-        "spec": {"unschedulable": state.get("cordoned", True)},
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-    })
-elif args[:2] == ["get", "deployment"]:
-    emit(deployment(state.get("operator_uid", "operator-uid")))
-elif args[:2] == ["get", "pods"]:
-    if state.get("pod_get_failures", 0) > 0 and state.get("evicted"):
-        state["pod_get_failures"] -= 1
-        state_path.write_text(json.dumps(state))
-        print(f"Unable to connect to {state.get('leak_host', 'the server')}: connection reset by peer", file=sys.stderr)
-        sys.exit(1)
-    if state.get("evicted") and state.get("replace", True):
-        items = [pod("operator-new", "new-pod-uid", state.get("replacement_node", "k8s-3"), "operator-new-rs", "new-rs-uid")]
-    elif state.get("proxy_off_node"):
-        items = [pod("operator-old", "old-pod-uid", "k8s-3", "operator-old-rs", "old-rs-uid")]
-    else:
-        items = [pod("operator-old", "old-pod-uid", "k8s-2", "operator-old-rs", "old-rs-uid")]
-    emit({"apiVersion": "v1", "kind": "PodList", "items": items})
-elif args[:2] == ["get", "replicaset"]:
-    name = args[2]
-    rs_uid = "new-rs-uid" if name == "operator-new-rs" else "old-rs-uid"
-    emit({
-        "apiVersion": "apps/v1", "kind": "ReplicaSet",
-        "metadata": {
-            "name": name, "uid": rs_uid,
-            "ownerReferences": [owner("Deployment", "operator", state.get("rs_owner_uid_after_eviction", state.get("rs_owner_uid", state.get("operator_uid", "operator-uid"))) if state.get("evicted") else state.get("rs_owner_uid", state.get("operator_uid", "operator-uid")))],
-        },
-    })
-elif args[:2] == ["create", "--raw"]:
-    state["eviction_count"] = state.get("eviction_count", 0) + 1
-    state["eviction_body"] = json.loads(stdin)
-    if state.get("pdb_refusal"):
-        state_path.write_text(json.dumps(state))
-        print("Error from server (TooManyRequests): cannot evict pod as it would violate its disruption budget", file=sys.stderr)
-        sys.exit(1)
-    if state.get("replace", True):
-        state["evicted"] = True
-    state_path.write_text(json.dumps(state))
-    if state.get("lost_response"):
-        print("Unable to connect to the server: connection reset by peer", file=sys.stderr)
-        sys.exit(1)
-    emit({"kind": "Eviction", "apiVersion": "policy/v1"})
-elif args and args[0] == "drain":
-    state["drain_count"] = state.get("drain_count", 0) + 1
-    state["drain_args"] = args
-    state_path.write_text(json.dumps(state))
-    if state.get("drain_hang"):
-        import time
-        time.sleep(10)
-    if state.get("drain_failure"):
-        print("node drain failed", file=sys.stderr)
-        sys.exit(1)
-    print("node drained")
-else:
-    print("unsupported fake kubectl command: " + " ".join(args), file=sys.stderr)
-    sys.exit(2)
-
-if "eviction_count" in state or "drain_count" in state:
-    state_path.write_text(json.dumps(state))
-'''
-
-
-# Overall drain deadline for tests that expect the drain to finish. Every
-# fake kubectl call is a fresh Python process, and a loaded machine (the
-# full contract suite) pushed 5 s runs past their deadline in 17 tests.
-# Tests of deadline expiry pass their own short timeout.
-DEFAULT_TIMEOUT = 30
 
 
 class DrainNodeTests(unittest.TestCase):
@@ -171,40 +99,163 @@ class DrainNodeTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        kubectl = self.bin / "kubectl"
-        kubectl.write_text(FAKE_KUBECTL, encoding="utf-8")
-        kubectl.chmod(0o755)
         self.state_path = self.root / "state.json"
         self.log_path = self.root / "commands.jsonl"
         self.state_path.write_text("{}", encoding="utf-8")
 
+    def _run_fake_kubectl(
+        self,
+        command: list[str],
+        *,
+        clock: list[float],
+        timeout: float | None = None,
+        input: str | None = None,
+        stdin: int | None = None,
+        capture_output: bool = False,
+        text: bool = False,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        self.assertEqual(command[0], "kubectl")
+        self.assertTrue(capture_output)
+        self.assertTrue(text)
+        self.assertFalse(check)
+        if input is None:
+            self.assertEqual(stdin, subprocess.DEVNULL)
+
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        args = list(command[1:])
+        try:
+            context_index = args.index("--context")
+            actual_context = args[context_index + 1]
+            del args[context_index : context_index + 2]
+        except (ValueError, IndexError):
+            actual_context = ""
+        args = [arg for arg in args if not arg.startswith("--request-timeout=")]
+        stdin_text = input or ""
+        with self.log_path.open("a", encoding="utf-8") as log:
+            log.write(json.dumps({"args": args, "context": actual_context, "stdin": stdin_text}) + "\n")
+
+        stdout = ""
+        stderr = ""
+        returncode = 0
+
+        if args == ["config", "current-context"]:
+            stdout = state.get("context", CONTEXT) + "\n"
+        elif args[:3] == ["get", "namespace", "kube-system"]:
+            stdout = json.dumps({"metadata": {"name": "kube-system", "uid": state.get("cluster_uid", CLUSTER_UID)}}) + "\n"
+        elif args[:2] == ["get", "node"]:
+            state["node_reads"] = state.get("node_reads", 0) + 1
+            node_uid = state.get("node_uid", NODE_UID)
+            if state.get("node_uid_after_first_read") and state["node_reads"] > 1:
+                node_uid = state["node_uid_after_first_read"]
+            stdout = json.dumps({
+                "metadata": {"name": "k8s-2", "uid": node_uid},
+                "spec": {"unschedulable": state.get("cordoned", True)},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            }) + "\n"
+        elif args[:2] == ["get", "deployment"]:
+            stdout = json.dumps(_deployment(state, state.get("operator_uid", OPERATOR_UID))) + "\n"
+        elif args[:2] == ["get", "pods"]:
+            if state.get("pod_get_failures", 0) > 0 and state.get("evicted"):
+                state["pod_get_failures"] -= 1
+                self.state_path.write_text(json.dumps(state), encoding="utf-8")
+                stderr = f"Unable to connect to {state.get('leak_host', 'the server')}: connection reset by peer\n"
+                return subprocess.CompletedProcess(command, 1, "", stderr)
+            if state.get("evicted") and state.get("replace", True):
+                items = [_pod(state, "operator-new", NEW_POD_UID, state.get("replacement_node", "k8s-3"), "operator-new-rs", "new-rs-uid")]
+            elif state.get("proxy_off_node"):
+                items = [_pod(state, "operator-old", OLD_POD_UID, "k8s-3", "operator-old-rs", "old-rs-uid")]
+            else:
+                items = [_pod(state, "operator-old", OLD_POD_UID, "k8s-2", "operator-old-rs", "old-rs-uid")]
+            stdout = json.dumps({"apiVersion": "v1", "kind": "PodList", "items": items}) + "\n"
+        elif args[:2] == ["get", "replicaset"]:
+            name = args[2]
+            rs_uid = "new-rs-uid" if name == "operator-new-rs" else "old-rs-uid"
+            owner_uid = (
+                state.get("rs_owner_uid_after_eviction", state.get("rs_owner_uid", state.get("operator_uid", OPERATOR_UID)))
+                if state.get("evicted")
+                else state.get("rs_owner_uid", state.get("operator_uid", OPERATOR_UID))
+            )
+            stdout = json.dumps({
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "metadata": {
+                    "name": name,
+                    "uid": rs_uid,
+                    "ownerReferences": [_owner("Deployment", "operator", owner_uid)],
+                },
+            }) + "\n"
+        elif args[:2] == ["create", "--raw"]:
+            state["eviction_count"] = state.get("eviction_count", 0) + 1
+            state["eviction_body"] = json.loads(stdin_text)
+            if state.get("pdb_refusal"):
+                self.state_path.write_text(json.dumps(state), encoding="utf-8")
+                stderr = "Error from server (TooManyRequests): cannot evict pod as it would violate its disruption budget\n"
+                return subprocess.CompletedProcess(command, 1, "", stderr)
+            if state.get("replace", True):
+                state["evicted"] = True
+            self.state_path.write_text(json.dumps(state), encoding="utf-8")
+            if state.get("lost_response"):
+                stderr = "Unable to connect to the server: connection reset by peer\n"
+                return subprocess.CompletedProcess(command, 1, "", stderr)
+            stdout = json.dumps({"kind": "Eviction", "apiVersion": "policy/v1"}) + "\n"
+        elif args and args[0] == "drain":
+            state["drain_count"] = state.get("drain_count", 0) + 1
+            state["drain_args"] = args
+            self.state_path.write_text(json.dumps(state), encoding="utf-8")
+            if state.get("drain_hang"):
+                hang_duration = 10.0
+                if timeout is not None and timeout < hang_duration:
+                    clock[0] += timeout
+                    raise subprocess.TimeoutExpired(command, timeout)
+                clock[0] += hang_duration
+            if state.get("drain_failure"):
+                return subprocess.CompletedProcess(command, 1, "", "node drain failed\n")
+            stdout = "node drained\n"
+        else:
+            return subprocess.CompletedProcess(command, 2, "", "unsupported fake kubectl command: " + " ".join(args) + "\n")
+
+        self.state_path.write_text(json.dumps(state), encoding="utf-8")
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
     def invoke(self, *extra: str, state: dict | None = None, timeout: float = DEFAULT_TIMEOUT) -> subprocess.CompletedProcess[str]:
         if state is not None:
             self.state_path.write_text(json.dumps(state), encoding="utf-8")
-        env = os.environ.copy()
-        env["PATH"] = f"{self.bin}:{env['PATH']}"
-        env["FAKE_KUBECTL_STATE"] = str(self.state_path)
-        env["FAKE_KUBECTL_LOG"] = str(self.log_path)
-        return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "--node", "k8s-2",
-                "--expected-context", CONTEXT,
-                "--expected-cluster-uid", CLUSTER_UID,
-                "--expected-node-uid", NODE_UID,
-                "--expected-operator-uid", OPERATOR_UID,
-                "--timeout", str(timeout),
-                *extra,
-            ],
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            env=env,
-            timeout=(timeout + 3) if math.isfinite(timeout) else 5,
-        )
+        argv = [
+            "--node", "k8s-2",
+            "--expected-context", CONTEXT,
+            "--expected-cluster-uid", CLUSTER_UID,
+            "--expected-node-uid", NODE_UID,
+            "--expected-operator-uid", OPERATOR_UID,
+            "--timeout", str(timeout),
+            *extra,
+        ]
+        clock = [1000.0]
+
+        def fake_monotonic() -> float:
+            return clock[0]
+
+        def fake_sleep(seconds: float) -> None:
+            clock[0] += max(0.0, seconds)
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(
+                drain_node.subprocess,
+                "run",
+                side_effect=lambda cmd, **kw: self._run_fake_kubectl(cmd, clock=clock, **kw),
+            ),
+            mock.patch.object(drain_node.time, "monotonic", side_effect=fake_monotonic),
+            mock.patch.object(drain_node.time, "sleep", side_effect=fake_sleep),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                returncode = drain_node.main(argv)
+            except SystemExit as exc:
+                returncode = exc.code if isinstance(exc.code, int) else 1
+        return subprocess.CompletedProcess([str(SCRIPT), *argv], returncode, stdout.getvalue(), stderr.getvalue())
 
     def state(self) -> dict:
         return json.loads(self.state_path.read_text(encoding="utf-8"))
@@ -306,9 +357,6 @@ class DrainNodeTests(unittest.TestCase):
         self.assertNotIn("drain_count", self.state())
 
     def test_hung_bulk_drain_is_bounded_by_overall_deadline(self) -> None:
-        # The fake drain hangs for 10 s. Allow enough of the overall deadline
-        # for the earlier fake kubectl calls to finish on a loaded machine;
-        # 0.5 s let the deadline expire before the drain started (1 in 6 runs).
         result = self.invoke(state={"proxy_off_node": True, "drain_hang": True}, timeout=2)
 
         self.assertNotEqual(result.returncode, 0)
@@ -386,7 +434,23 @@ class DrainNodeTests(unittest.TestCase):
         self.assertIn("--delete-emptydir-data", self.state()["drain_args"])
 
     def test_nonfinite_timeout_is_rejected(self) -> None:
-        result = self.invoke(state={}, timeout=float("nan"))
+        # Exercise the real CLI entrypoint once to keep script execution covered.
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--node", "k8s-2",
+                "--expected-context", CONTEXT,
+                "--expected-cluster-uid", CLUSTER_UID,
+                "--expected-node-uid", NODE_UID,
+                "--expected-operator-uid", OPERATOR_UID,
+                "--timeout", str(float("nan")),
+            ],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("--timeout must be greater than zero and at most 3600 seconds", result.stderr)

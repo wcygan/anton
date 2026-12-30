@@ -20,16 +20,83 @@ FAKE_TASK = ('#!/bin/sh\n[ "$1" = "--dir" ] && [ "$3" = "contracts:fast" ] || ex
 
 
 class PrePushHookTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        bin_dir = self.root / "bin"
+    @classmethod
+    def setUpClass(cls):
+        cls._template = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._template.cleanup)
+        cls._template_root = Path(cls._template.name)
+        bin_dir = cls._template_root / "bin"
         bin_dir.mkdir()
         for name, text in (("mise", FAKE_MISE), ("task", FAKE_TASK)):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "TASK_LOG": str(cls._template_root / "task.log"),
+        }
+        env.pop("ANTON_BREAK_GLASS", None)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(cls._template_root / "remote.git")],
+            check=True,
+            env=env,
+        )
+        work = cls._template_root / "work"
+        subprocess.run(
+            ["git", "clone", "-q", str(cls._template_root / "remote.git"), str(work)],
+            check=True,
+            env=env,
+            stderr=subprocess.DEVNULL,
+        )
+        for source in (".githooks/pre-push", "scripts/lib/common.sh", "scripts/install-git-hooks.sh"):
+            target = work / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / source, target)
+        (work / "Taskfile.yaml").write_text(TASKFILE)
+        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, env=env)
+        subprocess.run(
+            [
+                "git", "-C", str(work),
+                "-c", "commit.gpgsign=false",
+                "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", "base",
+            ],
+            check=True,
+            env=env,
+        )
+        cls._base_sha = subprocess.run(
+            ["git", "-C", str(work), "rev-parse", "HEAD"],
+            check=True,
+            env=env,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["git", "-C", str(work), "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main"],
+            check=True,
+            env=env,
+        )
+        subprocess.run(
+            ["git", "-C", str(work), "config", "core.hooksPath", str(work / ".githooks")],
+            check=True,
+            env=env,
+        )
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        shutil.copytree(self._template_root, self.root, dirs_exist_ok=True)
+        self.work = self.root / "work"
+        config_path = self.work / ".git" / "config"
+        config_path.write_text(
+            config_path.read_text().replace(str(self._template_root), str(self.root))
+        )
         self.task_log = self.root / "task.log"
+        bin_dir = self.root / "bin"
         self.environment = {
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -38,19 +105,7 @@ class PrePushHookTests(unittest.TestCase):
             "TASK_LOG": str(self.task_log),
         }
         self.environment.pop("ANTON_BREAK_GLASS", None)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.root / "remote.git")],
-                       check=True, env=self.environment)
-        self.work = self.root / "work"
-        subprocess.run(["git", "clone", "-q", str(self.root / "remote.git"), str(self.work)],
-                       check=True, env=self.environment, stderr=subprocess.DEVNULL)
-        for source in (".githooks/pre-push", "scripts/lib/common.sh", "scripts/install-git-hooks.sh"):
-            target = self.work / source
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO / source, target)
-        self.write("Taskfile.yaml", TASKFILE)
-        self.base = self.commit("base")
-        self.git("push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
-        self.git("config", "core.hooksPath", str(self.work / ".githooks"))
+        self.base = self._base_sha
 
     def git(self, *args, check=True):
         result = subprocess.run(["git", "-C", str(self.work), *args], env=self.environment,

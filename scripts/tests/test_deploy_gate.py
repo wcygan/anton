@@ -188,7 +188,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("mise exec -- task contracts:validate", commands)
         validate = yq_json("Taskfile.yaml", '.tasks."contracts:validate".cmds')
         self.assertIn({"task": "contracts:fast"}, validate)
-        self.assertTrue(any("unittest discover" in str(command) for command in validate))
+        self.assertTrue(
+            any(
+                "scripts/run-tests.py" in str(command) or "unittest discover" in str(command)
+                for command in validate
+            )
+        )
 
 
 class FluxSourceTests(unittest.TestCase):

@@ -1,13 +1,11 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: [
-    "config:recommended",
-    "docker:enableMajor",
-    "helpers:pinGitHubActionDigests",
-    ":dependencyDashboard",
-    ":disableRateLimiting",
+    "github>home-operations/renovate-presets#12.0.0",
     ":semanticCommits",
   ],
+  // Override :automergeBranch from renovate-presets so every automerge stays PR-gated.
+  automergeType: "pr",
   platformAutomerge: true,
   internalChecksFilter: "strict",
   vulnerabilityAlerts: {
@@ -24,27 +22,41 @@
   flux: {
     managerFilePatterns: ["/(^|/)kubernetes/.+\\.ya?ml$/"],
   },
-  helmfile: {
-    managerFilePatterns: [
-      "/(^|/)helmfile\\.ya?ml(?:\\.gotmpl)?$/",
-      "/(^|/)helmfile\\.d/.+\\.ya?ml(?:\\.gotmpl)?$/",
-    ],
-  },
   kubernetes: {
     managerFilePatterns: ["/(^|/)kubernetes/.+\\.ya?ml$/"],
   },
   packageRules: [
     {
+      description: "Group GitHub Actions updates",
+      groupName: "github-actions",
+      matchManagers: ["github-actions"],
+    },
+    {
+      description: "Group Mise tool updates (excluding Talos and cloudflared)",
+      groupName: "mise tools",
+      matchManagers: ["mise"],
+      excludePackageNames: [
+        "/siderolabs\\/(installer-base|talos)$/",
+        "/cloudflare\\/cloudflared$/",
+      ],
+    },
+    {
+      description: "Group Talos OS and talosctl updates (keep manual)",
+      groupName: "talos",
+      matchPackageNames: ["/siderolabs\\/(installer-base|talos)$/"],
+      automerge: false,
+    },
+    {
+      description: "Group cloudflared image and CLI updates (keep manual)",
+      groupName: "cloudflared",
+      matchPackageNames: ["/cloudflare\\/cloudflared$/"],
+      automerge: false,
+    },
+    {
       description: "Group and pin Docusaurus monorepo packages",
       groupName: "docusaurus monorepo",
       matchPackageNames: ["/^@docusaurus\\//"],
       rangeStrategy: "pin",
-    },
-    {
-      description: "Override Helmfile Dependency Name",
-      matchDatasources: ["docker"],
-      matchManagers: ["helmfile"],
-      overrideDepName: "{{packageName}}",
     },
     {
       description: "Flux Operator Group",
@@ -65,18 +77,36 @@
     {
       description: "Auto-merge GitHub Actions via PR after 7-day cooldown and passing CI",
       matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
       automerge: true,
       automergeType: "pr",
-      matchUpdateTypes: ["minor", "patch", "digest"],
       minimumReleaseAge: "7 days",
       ignoreTests: false,
     },
     {
-      description: "Auto-merge Mise Tools via PR after 7-day cooldown and passing CI",
+      description: "Auto-merge Mise tool patches via PR after 7-day cooldown and passing CI",
       matchManagers: ["mise"],
+      matchUpdateTypes: ["patch"],
+      excludePackageNames: [
+        "/siderolabs\\/(installer-base|talos)$/",
+        "/cloudflare\\/cloudflared$/",
+      ],
       automerge: true,
       automergeType: "pr",
-      matchUpdateTypes: ["minor", "patch"],
+      minimumReleaseAge: "7 days",
+      ignoreTests: false,
+    },
+    {
+      description: "Auto-merge non-0.x Mise tool minors via PR after 7-day cooldown and passing CI",
+      matchManagers: ["mise"],
+      matchUpdateTypes: ["minor"],
+      matchCurrentVersion: "!/^v?0\\./",
+      excludePackageNames: [
+        "/siderolabs\\/(installer-base|talos)$/",
+        "/cloudflare\\/cloudflared$/",
+      ],
+      automerge: true,
+      automergeType: "pr",
       minimumReleaseAge: "7 days",
       ignoreTests: false,
     },
@@ -106,53 +136,6 @@
     },
     {
       matchUpdateTypes: ["major"],
-      semanticCommitType: "feat",
-      commitMessagePrefix: "{{semanticCommitType}}({{semanticCommitScope}})!:",
-      commitMessageExtra: "( {{currentVersion}} ➔ {{newVersion}} )",
-    },
-    {
-      matchUpdateTypes: ["minor"],
-      semanticCommitType: "feat",
-      commitMessageExtra: "( {{currentVersion}} ➔ {{newVersion}} )",
-    },
-    {
-      matchUpdateTypes: ["patch"],
-      semanticCommitType: "fix",
-      commitMessageExtra: "( {{currentVersion}} ➔ {{newVersion}} )",
-    },
-    {
-      matchUpdateTypes: ["digest"],
-      semanticCommitType: "chore",
-      commitMessageExtra: "( {{currentDigestShort}} ➔ {{newDigestShort}} )",
-    },
-    {
-      matchDatasources: ["docker"],
-      semanticCommitScope: "container",
-      commitMessageTopic: "image {{depName}}",
-    },
-    {
-      matchDatasources: ["helm"],
-      semanticCommitScope: "helm",
-      commitMessageTopic: "chart {{depName}}",
-    },
-    {
-      matchManagers: ["github-actions"],
-      semanticCommitType: "ci",
-      semanticCommitScope: "github-action",
-      commitMessageTopic: "action {{depName}}",
-    },
-    {
-      matchDatasources: ["github-releases"],
-      semanticCommitScope: "github-release",
-      commitMessageTopic: "release {{depName}}",
-    },
-    {
-      matchManagers: ["mise"],
-      semanticCommitScope: "mise",
-      commitMessageTopic: "tool {{depName}}",
-    },
-    {
-      matchUpdateTypes: ["major"],
       labels: ["type/major"],
     },
     {
@@ -162,6 +145,10 @@
     {
       matchUpdateTypes: ["patch"],
       labels: ["type/patch"],
+    },
+    {
+      matchUpdateTypes: ["digest"],
+      labels: ["type/digest"],
     },
     {
       matchDatasources: ["docker"],
@@ -178,41 +165,6 @@
     {
       matchDatasources: ["github-releases"],
       addLabels: ["renovate/github-release"],
-    },
-  ],
-  customManagers: [
-    {
-      description: "Process annotated dependencies",
-      customType: "regex",
-      managerFilePatterns: [
-        "/(^|/).+\\.env$/",
-        "/(^|/).+\\.sh$/",
-        "/(^|/).+\\.ya?ml$/",
-      ],
-      matchStrings: [
-        // # renovate: datasource=github-releases depName=k3s-io/k3s
-        // k3s_release_version: &version v1.29.0+k3s1
-        // # renovate: datasource=helm depName=cilium repository=https://helm.cilium.io
-        // version: 1.15.1
-        // # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
-        // KUBERNETES_VERSION=v1.31.1
-        "datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( repository=(?<registryUrl>\\S+))?\\n.+(:\\s|=)(&\\S+\\s)?(?<currentValue>\\S+)",
-        // # renovate: datasource=docker depName=ghcr.io/prometheus-operator/prometheus-operator
-        // https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.80.0/example/prometheus-operator-crd/monitoring.coreos.com_alertmanagerconfigs.yaml
-        "datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n.+/(?<currentValue>(v|\\d)[^/]+)",
-      ],
-      datasourceTemplate: "{{#if datasource}}{{{datasource}}}{{else}}github-releases{{/if}}",
-    },
-    {
-      customType: "regex",
-      description: "Process OCI dependencies",
-      managerFilePatterns: [
-        "/\\.yaml$/",
-      ],
-      matchStrings: [
-        "oci://(?<depName>[^:]+):(?<currentValue>\\S+)",
-      ],
-      datasourceTemplate: "docker",
     },
   ],
 }

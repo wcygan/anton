@@ -51,10 +51,13 @@ jobs:
             python
             aqua:fluxcd/flux2
             aqua:go-task/task
+            aqua:koalaman/shellcheck
             aqua:kubernetes-sigs/kustomize
             aqua:mikefarah/yq
+            aqua:rhysd/actionlint
             aqua:siderolabs/talos
             aqua:yannh/kubeconform
+            aqua:zizmorcore/zizmor
 
       - name: Validate contracts
         env:
