@@ -130,6 +130,7 @@ READ_ONLY_TALOSCTL = frozenset(
     }
 )
 READ_ONLY_TALOSCTL_CONFIG = frozenset({"info"})
+READ_ONLY_TALOSCTL_ETCD = frozenset({"members", "status"})
 READ_ONLY_FLUX = frozenset(
     {"get", "stats", "version", "check", "tree", "trace", "events", "logs", "diff", "envsubst", "completion"}
 )
@@ -894,6 +895,13 @@ def _classify_invocation(tokens: list[str], *, inherited_indirect: bool) -> list
         if subcommand == "config":
             nested = commands[1] if len(commands) > 1 else None
             classification = "read" if nested in READ_ONLY_TALOSCTL_CONFIG else "local-mutation"
+        elif subcommand == "etcd":
+            nested = commands[1] if len(commands) > 1 else None
+            if nested == "alarm":
+                nested_alarm = commands[2] if len(commands) > 2 else None
+                classification = "read" if nested_alarm == "list" else "cluster-mutation"
+            elif nested in READ_ONLY_TALOSCTL_ETCD:
+                classification = "read"
         elif subcommand in READ_ONLY_TALOSCTL:
             classification = "read"
     elif binary == "flux" and subcommand in READ_ONLY_FLUX:

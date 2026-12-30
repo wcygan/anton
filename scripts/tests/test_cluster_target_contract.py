@@ -312,6 +312,26 @@ class ClusterTargetContractTests(unittest.TestCase):
         self.assertEqual(piped_mutation[0].classification, "cluster-mutation")
         self.assertEqual(local[0].classification, "local-mutation")
 
+    def test_classifies_talosctl_etcd_subcommands(self) -> None:
+        for command in (
+            "talosctl etcd status",
+            "talosctl etcd members",
+            "talosctl etcd alarm list",
+        ):
+            with self.subTest(read=command):
+                self.assertEqual(classify_command(command)[0].classification, "read")
+
+        for command in (
+            "talosctl etcd leave",
+            "talosctl etcd forfeit-leadership",
+            "talosctl etcd remove-member 1234",
+            "talosctl etcd alarm disarm",
+            "talosctl etcd defrag",
+            "talosctl etcd snapshot db.snapshot",
+        ):
+            with self.subTest(mutation=command):
+                self.assertEqual(classify_command(command)[0].classification, "cluster-mutation")
+
     def test_classifies_safe_execution_wrappers(self) -> None:
         env_wrapped = classify_command("env FOO=bar kubectl apply -f app.yaml")
         absolute_env_wrapped = classify_command("/usr/bin/env FOO=bar kubectl apply -f app.yaml")

@@ -229,7 +229,7 @@ class AgentPolicyAdapterTests(unittest.TestCase):
     def test_safe_talos_and_sops_commands_remain_allowed(self) -> None:
         for command in (
             "talosctl get machineconfig",
-            "talosctl --talosconfig ./talos/clusterconfig/talosconfig etcd status",
+            "talosctl --talosconfig /nonexistent/talosconfig etcd status",
             "sops filestatus talos/talsecret.sops.yaml",
             "sops updatekeys --yes talos/talenv.sops.yaml",
         ):
