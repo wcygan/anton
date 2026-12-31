@@ -1,0 +1,7 @@
+---
+# Intel VT-x (vmx) is currently disabled in k8s-1 BIOS, so /dev/kvm is absent.
+# Flip to "true" and re-apply after enabling Intel VT-x in BIOS.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  anton.wcygan.io/kvm: "false"

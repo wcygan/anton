@@ -1,0 +1,6 @@
+---
+# Intel VT-x (vmx) is enabled in k8s-2 BIOS; /dev/kvm is present.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  anton.wcygan.io/kvm: "true"

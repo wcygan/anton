@@ -118,7 +118,15 @@ class TalosGenConfigTests(unittest.TestCase):
         schematic_docs = yaml_to_docs((REPO / "talos" / "schematic.yaml").read_text(encoding="utf-8"))
         self.assertEqual(len(schematic_docs), 1)
         exts = schematic_docs[0]["customization"]["systemExtensions"]["officialExtensions"]
-        self.assertEqual(exts, ["siderolabs/intel-ucode", "siderolabs/tailscale"])
+        self.assertEqual(
+            exts,
+            [
+                "siderolabs/intel-ucode",
+                "siderolabs/tailscale",
+                "siderolabs/gvisor",
+                "siderolabs/kata-containers",
+            ],
+        )
 
         sysctls = yaml_to_docs((REPO / "talos" / "patches" / "global" / "machine-sysctls.yaml").read_text(encoding="utf-8"))[0]
         self.assertEqual(sysctls.get("apiVersion"), "v1alpha1")

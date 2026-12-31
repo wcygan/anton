@@ -10,3 +10,5 @@ customization:
     officialExtensions:
       - siderolabs/intel-ucode
       - siderolabs/tailscale
+      - siderolabs/gvisor
+      - siderolabs/kata-containers

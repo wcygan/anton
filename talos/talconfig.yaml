@@ -23,7 +23,7 @@ nodes:
       serial: "24304A343650"
     machineSpec:
       secureboot: false
-    talosImageURL: factory.talos.dev/metal-installer/334e798f530db5f67f1a4d2b9b5f6bf136d4e956035e8e1c92fdaf064dd7d755
+    talosImageURL: factory.talos.dev/metal-installer/c8a4fdf783916e68f3e106690471be40bb9e16bbc49fbf065ac46569020c710f
     controlPlane: true
     networkInterfaces:
       - deviceSelector:
@@ -58,7 +58,7 @@ nodes:
       serial: "24304A23D2F0"
     machineSpec:
       secureboot: false
-    talosImageURL: factory.talos.dev/metal-installer/334e798f530db5f67f1a4d2b9b5f6bf136d4e956035e8e1c92fdaf064dd7d755
+    talosImageURL: factory.talos.dev/metal-installer/c8a4fdf783916e68f3e106690471be40bb9e16bbc49fbf065ac46569020c710f
     controlPlane: true
     networkInterfaces:
       - deviceSelector:
@@ -93,7 +93,7 @@ nodes:
       serial: "24304A23705F"
     machineSpec:
       secureboot: false
-    talosImageURL: factory.talos.dev/metal-installer/334e798f530db5f67f1a4d2b9b5f6bf136d4e956035e8e1c92fdaf064dd7d755
+    talosImageURL: factory.talos.dev/metal-installer/c8a4fdf783916e68f3e106690471be40bb9e16bbc49fbf065ac46569020c710f
     controlPlane: true
     networkInterfaces:
       - deviceSelector:
