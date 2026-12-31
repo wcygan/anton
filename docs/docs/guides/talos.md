@@ -128,7 +128,7 @@ mise exec -- talosctl etcd alarm list
 mise exec -- talosctl logs etcd
 ```
 
-Healthy members report one leader, matching raft indexes, no active alarms, and a physical database size far below the 2 GiB quota. For taking and verifying off-cluster age-encrypted etcd snapshots, see [Off-cluster resilience](resilience.md#off-cluster-encrypted-etcd-snapshots).
+Healthy members report one leader, matching raft indexes, no active alarms, and a physical database size far below the 2 GiB quota. Run `mise exec -- task talos:etcd-snapshot` before planned upgrades to capture a local age-encrypted snapshot in `.private/etcd/`.
 
 | Observation | First response |
 | --- | --- |
