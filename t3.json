@@ -1,0 +1,44 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "defaultThreadEnvMode": "worktree",
+  "worktreeSubmodules": "none",
+  "scripts": [
+    {
+      "name": "Contracts Fast",
+      "command": "mise exec -- task contracts:fast",
+      "icon": "lint"
+    },
+    {
+      "name": "Contracts Validate",
+      "command": "mise exec -- task contracts:validate",
+      "icon": "test"
+    },
+    {
+      "name": "Flate Render",
+      "command": "mise exec -- task flate:test",
+      "icon": "build"
+    },
+    {
+      "name": "Deploy Status",
+      "command": "mise exec -- task deploy:status",
+      "icon": "debug"
+    },
+    {
+      "name": "Docs Dev",
+      "command": "mise exec -- bun run --cwd docs start --host 127.0.0.1",
+      "icon": "play",
+      "stopOnSettle": true,
+      "previewUrl": "http://127.0.0.1:3000/anton/"
+    },
+    {
+      "name": "Docs Build",
+      "command": "mise exec -- bun run --cwd docs build",
+      "icon": "build"
+    },
+    {
+      "name": "Docs Typecheck",
+      "command": "mise exec -- bun run --cwd docs typecheck",
+      "icon": "lint"
+    }
+  ]
+}
