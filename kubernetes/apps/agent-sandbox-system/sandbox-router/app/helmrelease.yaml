@@ -11,6 +11,25 @@ spec:
       sourceRef:
         kind: GitRepository
         name: sandbox-router
+  # Upstream sandbox-router@0.1.2 hardcodes whenUnsatisfiable: ScheduleAnyway
+  # on the hostname topologySpreadConstraint, allowing both replicas onto one
+  # node. Flip the hostname entry (index 1) to DoNotSchedule so the 2 replicas
+  # always span 2 distinct nodes across Anton's 3-node cluster.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: sandbox-router
+            patch: |-
+              - op: test
+                path: /spec/template/spec/topologySpreadConstraints/1/topologyKey
+                value: kubernetes.io/hostname
+              - op: replace
+                path: /spec/template/spec/topologySpreadConstraints/1/whenUnsatisfiable
+                value: DoNotSchedule
   values:
     image:
       repository: registry.k8s.io/agent-sandbox/sandbox-router-go
