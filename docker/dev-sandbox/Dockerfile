@@ -58,7 +58,12 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=golang /usr/local/go /usr/local/go
 
-RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
+RUN set -eux; \
+    ln -sf /usr/local/bin/bun /usr/local/bin/bunx; \
+    ln -sf /usr/local/go/bin/go /usr/local/bin/go; \
+    ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt; \
+    printf '%s\n' 'export PATH="/usr/local/go/bin:/tmp/go/bin:${PATH}"' > /etc/profile.d/sandbox-path.sh; \
+    chmod 0644 /etc/profile.d/sandbox-path.sh
 
 ENV PATH="/usr/local/go/bin:/tmp/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     HOME="/workspace" \
