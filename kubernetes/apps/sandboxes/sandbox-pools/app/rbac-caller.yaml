@@ -1,0 +1,61 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-caller
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-caller
+rules:
+  # SandboxClaim lifecycle CRUD (used by CLI callers and the agent-sandbox SDKs).
+  # sandbox-router in tokenreview mode authenticates Bearer tokens via
+  # AuthenticationV1 TokenReview only (no SubjectAccessReview check), so a
+  # short-lived token minted via `kubectl -n sandboxes create token sandbox-caller`
+  # authorizes both SandboxClaim management and proxied sandbox HTTP requests.
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxclaims
+    verbs:
+      - create
+      - delete
+      - get
+      - list
+      - patch
+      - update
+      - watch
+  # Read-only discovery of available templates, warm pools, and claimed Sandbox
+  # status/UIDs without permitting direct mutation of Sandbox pod specs.
+  - apiGroups:
+      - extensions.agents.x-k8s.io
+    resources:
+      - sandboxtemplates
+      - sandboxwarmpools
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - agents.x-k8s.io
+    resources:
+      - sandboxes
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-caller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-caller
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-caller
+    namespace: sandboxes

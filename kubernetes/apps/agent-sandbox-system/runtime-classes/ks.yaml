@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: runtime-classes
+spec:
+  interval: 1h
+  path: ./kubernetes/apps/agent-sandbox-system/runtime-classes/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: runtime-classes
+  targetNamespace: agent-sandbox-system
+  # `wait: true` so `sandboxes/sandbox-pools` blocks until the `gvisor` and
+  # `kata` RuntimeClasses are present before scheduling warm-pool pods onto
+  # them.
+  wait: true

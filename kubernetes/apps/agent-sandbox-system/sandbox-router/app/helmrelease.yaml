@@ -1,0 +1,52 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sandbox-router
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: ./sandbox-router/helm
+      sourceRef:
+        kind: GitRepository
+        name: sandbox-router
+  values:
+    image:
+      repository: registry.k8s.io/agent-sandbox/sandbox-router-go
+      tag: v1.0.15
+    replicaCount: 2
+    router:
+      cacheEnabled: true
+      cacheNamespace: sandboxes
+      # Upstream defaults --authz-tokenreview-require-token to false
+      # (transitional mode permitting tokenless requests). Enforce Bearer tokens
+      # strictly so every unauthenticated request is rejected with 401.
+      extraArgs:
+        - --authz-tokenreview-require-token=true
+    authz:
+      mode: tokenreview
+    podSecurityContext:
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault
+    topologySpread:
+      enabled: true
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+    networkPolicy:
+      enabled: true
+      # Tighten proxy ingress (port 8080) to the Tailscale Ingress proxy pod in
+      # namespace `tailscale` instead of the chart default (all namespaces).
+      proxyIngressFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale

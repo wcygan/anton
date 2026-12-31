@@ -232,6 +232,40 @@ class FluxApplicationContractTests(unittest.TestCase):
             self.create_raw_app(root, "network", "envoy-gateway")
             self.assertIn("flux.provider.readiness", self.codes(root))
 
+    def test_requires_agent_sandbox_dependency_and_provider_readiness(self) -> None:
+        for kind in ("Sandbox", "SandboxClaim", "SandboxTemplate", "SandboxWarmPool"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.create_raw_app(
+                    root,
+                    "sandboxes",
+                    "sandbox-pools",
+                    manifest=f"apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: {kind}\n",
+                )
+                self.assertIn("flux.dependency.missing", self.codes(root))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.create_raw_app(root, "agent-sandbox-system", "agent-sandbox")
+            self.assertIn("flux.provider.readiness", self.codes(root))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.create_raw_app(
+                root,
+                "sandboxes",
+                "sandbox-pools",
+                manifest="apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxTemplate\n",
+                extra="  dependsOn:\n    - name: agent-sandbox\n      namespace: agent-sandbox-system\n",
+            )
+            self.create_raw_app(
+                root,
+                "agent-sandbox-system",
+                "agent-sandbox",
+                extra="  wait: true\n",
+            )
+            self.assertEqual(validate_repository(root), [])
+
     def test_namespace_guidance_is_not_an_application_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

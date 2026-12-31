@@ -37,6 +37,19 @@
       depTypeTemplate: "HelmChart",
       packageNameTemplate: "{{{replace '^mirror\\.gcr\\.io/' 'docker.io/' depName}}}",
     },
+    {
+      customType: "regex",
+      description: "Track Agent Sandbox image tags in HelmRelease values and SandboxTemplates",
+      managerFilePatterns: [
+        "/(^|/)kubernetes/apps/agent-sandbox-system/.+/helmrelease\\.ya?ml$/",
+        "/(^|/)kubernetes/apps/sandboxes/.+/templates\\.ya?ml$/",
+      ],
+      matchStrings: [
+        "\\n\\s+repository: (?<depName>registry\\.k8s\\.io/agent-sandbox/\\S+)\\n\\s+tag: (?<currentValue>\\S+)",
+        "\\n\\s+image: (?<depName>registry\\.k8s\\.io/agent-sandbox/\\S+):(?<currentValue>\\S+)",
+      ],
+      datasourceTemplate: "docker",
+    },
   ],
   packageRules: [
     {
@@ -63,6 +76,15 @@
       description: "Group cloudflared image and CLI updates (keep manual)",
       groupName: "cloudflared",
       matchPackageNames: ["/cloudflare\\/cloudflared$/"],
+      automerge: false,
+    },
+    {
+      description: "Group Agent Sandbox chart tags, controller, router, and runtime images (keep manual)",
+      groupName: "agent-sandbox",
+      matchPackageNames: [
+        "/kubernetes-sigs\\/agent-sandbox$/",
+        "/^registry\\.k8s\\.io\\/agent-sandbox\\//",
+      ],
       automerge: false,
     },
     {

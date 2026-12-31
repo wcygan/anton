@@ -44,6 +44,10 @@ DEPENDENCY_RULES = {
         DependencyRule("HTTPRoute", "network", "envoy-gateway"),
         DependencyRule("DNSEndpoint", "network", "cloudflare-dns"),
         DependencyRule("ExternalSecret", "external-secrets", "external-secrets"),
+        DependencyRule("Sandbox", "agent-sandbox-system", "agent-sandbox"),
+        DependencyRule("SandboxClaim", "agent-sandbox-system", "agent-sandbox"),
+        DependencyRule("SandboxTemplate", "agent-sandbox-system", "agent-sandbox"),
+        DependencyRule("SandboxWarmPool", "agent-sandbox-system", "agent-sandbox"),
     )
 }
 

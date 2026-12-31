@@ -1,0 +1,16 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sandbox-router
+  namespace: agent-sandbox-system
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts:
+        - sandbox-router
+  defaultBackend:
+    service:
+      name: sandbox-router-svc
+      port:
+        number: 8080
