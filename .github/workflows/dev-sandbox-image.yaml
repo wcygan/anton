@@ -1,0 +1,148 @@
+---
+name: "Dev Sandbox Image"
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "docker/dev-sandbox/**"
+      - ".github/workflows/dev-sandbox-image.yaml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "docker/dev-sandbox/**"
+      - ".github/workflows/dev-sandbox-image.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/wcygan/anton/dev-sandbox
+
+jobs:
+  build-and-test:
+    name: Build and Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image for local smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./docker/dev-sandbox
+          file: ./docker/dev-sandbox/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: anton-dev-sandbox:test
+          cache-from: type=gha
+          cache-to: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
+
+      - name: Smoke test under restricted PSA parity
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --read-only \
+            --tmpfs /workspace:rw,nosuid,nodev,uid=1000,gid=1000,size=256m \
+            --tmpfs /tmp:rw,nosuid,nodev,uid=1000,gid=1000,size=256m \
+            --user 1000:1000 \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --entrypoint /bin/bash \
+            anton-dev-sandbox:test -euo pipefail -c '
+              test "$(id -u)" = "1000"
+              ! touch /root-must-be-readonly 2>/dev/null
+              touch /workspace/.probe && rm -f /workspace/.probe
+              touch /tmp/.probe && rm -f /tmp/.probe
+              sandboxd --version
+              git --version
+              rg --version
+              fd --version
+              jq --version
+              just --version
+              uv --version
+              bun --version
+              test "$(bun -e "console.log(2 + 2)")" = "4"
+              go version
+              python3 --version
+              curl --version | head -n 1
+              gcc --version | head -n 1
+              make --version | head -n 1
+              sqlite3 --version
+              sandboxd --listen-host=127.0.0.1 --root-dir=/workspace &
+              pid=$!
+              trap "kill ${pid} 2>/dev/null || true" EXIT
+              for _ in $(seq 1 30); do
+                if curl -fsS http://127.0.0.1:8080/v1/health >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 0.2
+              done
+              curl -fsS http://127.0.0.1:8080/v1/health
+              echo ""
+            '
+
+  publish:
+    name: Publish to GHCR
+    needs: ["build-and-test"]
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=Anton Dev Sandbox
+            org.opencontainers.image.description=sandboxd developer runtime image for Anton gVisor and Kata sandboxes
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build and push image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./docker/dev-sandbox
+          file: ./docker/dev-sandbox/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
