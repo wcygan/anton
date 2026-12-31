@@ -4,4 +4,3 @@ kind: Kustomization
 resources:
   - ./admission-policy.yaml
   - ./helmrelease.yaml
-  - ./ocirepository.yaml

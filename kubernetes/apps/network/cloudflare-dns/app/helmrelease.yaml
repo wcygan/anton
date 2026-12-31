@@ -4,9 +4,15 @@ kind: HelmRelease
 metadata:
   name: &app cloudflare-dns
 spec:
-  chartRef:
+  chart:
     kind: OCIRepository
-    name: cloudflare-dns
+    spec:
+      url: oci://ghcr.io/home-operations/charts-mirror/external-dns
+      ref:
+        tag: 1.24.0
+      layerSelector:
+        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+        operation: copy
   interval: 1h
   values:
     fullnameOverride: *app

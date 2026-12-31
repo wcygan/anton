@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Verify bootstrap Helmfile releases stay in parity with Flux OCIRepository manifests.
+"""Verify bootstrap Helmfile releases stay in parity with Flux OCI chart sources.
 
 Checks that every release in `bootstrap/helmfile.d/01-apps.yaml`:
-1. Matches the chart URL and version tag in `kubernetes/apps/<ns>/<name>/app/ocirepository.yaml`.
+1. Matches the chart URL and version tag in `kubernetes/apps/<ns>/<name>/app/helmrelease.yaml`
+   (inline `spec.chart.kind: OCIRepository`), falling back to `ocirepository.yaml`.
 2. References existing values template files (e.g. `./templates/values.yaml.gotmpl`).
 3. Resolves every `readFile` path inside those values templates to an existing file
    (and for HelmRelease `spec.values` lookups, verifies `spec.values` is present).
@@ -101,32 +102,66 @@ def validate(root: Path = ROOT) -> tuple[list[str], int]:
         version_str = str(version).strip()
         checked += 1
 
+        hr_rel = Path("kubernetes") / "apps" / namespace / name / "app" / "helmrelease.yaml"
+        hr_path = root / hr_rel
         oci_rel = Path("kubernetes") / "apps" / namespace / name / "app" / "ocirepository.yaml"
         oci_path = root / oci_rel
-        if not oci_path.is_file():
-            errors.append(
-                f"release `{namespace}/{name}`: missing Flux OCIRepository `{oci_rel.as_posix()}`"
-            )
-        else:
+
+        oci_spec: dict[str, Any] | None = None
+        source_display: str | None = None
+        url_label = "spec.url"
+        tag_label = "spec.ref.tag"
+        source_parse_failed = False
+
+        if hr_path.is_file():
             try:
-                oci = _parse_yaml(oci_path)
+                hr_doc = _parse_yaml(hr_path)
             except ValueError as exc:
-                errors.append(f"{oci_rel.as_posix()}: {exc}")
+                errors.append(f"{hr_rel.as_posix()}: {exc}")
+                source_parse_failed = True
             else:
-                spec = oci.get("spec") if isinstance(oci.get("spec"), dict) else {}
-                oci_url = spec.get("url")
-                ref = spec.get("ref") if isinstance(spec.get("ref"), dict) else {}
-                oci_tag = ref.get("tag")
-                if oci_url != chart:
-                    errors.append(
-                        f"release `{namespace}/{name}`: bootstrap chart `{chart}` != "
-                        f"`{oci_rel.as_posix()}` spec.url `{oci_url}`"
+                hr_spec = hr_doc.get("spec") if isinstance(hr_doc.get("spec"), dict) else {}
+                chart_obj = hr_spec.get("chart") if isinstance(hr_spec.get("chart"), dict) else {}
+                if chart_obj.get("kind") == "OCIRepository":
+                    oci_spec = (
+                        chart_obj.get("spec") if isinstance(chart_obj.get("spec"), dict) else {}
                     )
-                if oci_tag is None or str(oci_tag).strip() != version_str:
-                    errors.append(
-                        f"release `{namespace}/{name}`: bootstrap version `{version_str}` != "
-                        f"`{oci_rel.as_posix()}` spec.ref.tag `{oci_tag}`"
+                    source_display = hr_rel.as_posix()
+                    url_label = "spec.chart.spec.url"
+                    tag_label = "spec.chart.spec.ref.tag"
+
+        if oci_spec is None and not source_parse_failed:
+            if oci_path.is_file():
+                try:
+                    oci_doc = _parse_yaml(oci_path)
+                except ValueError as exc:
+                    errors.append(f"{oci_rel.as_posix()}: {exc}")
+                    source_parse_failed = True
+                else:
+                    oci_spec = (
+                        oci_doc.get("spec") if isinstance(oci_doc.get("spec"), dict) else {}
                     )
+                    source_display = oci_rel.as_posix()
+            else:
+                errors.append(
+                    f"release `{namespace}/{name}`: missing Flux OCIRepository "
+                    f"(neither inline spec.chart in `{hr_rel.as_posix()}` nor `{oci_rel.as_posix()}`)"
+                )
+
+        if oci_spec is not None and source_display is not None:
+            oci_url = oci_spec.get("url")
+            ref = oci_spec.get("ref") if isinstance(oci_spec.get("ref"), dict) else {}
+            oci_tag = ref.get("tag")
+            if oci_url != chart:
+                errors.append(
+                    f"release `{namespace}/{name}`: bootstrap chart `{chart}` != "
+                    f"`{source_display}` {url_label} `{oci_url}`"
+                )
+            if oci_tag is None or str(oci_tag).strip() != version_str:
+                errors.append(
+                    f"release `{namespace}/{name}`: bootstrap version `{version_str}` != "
+                    f"`{source_display}` {tag_label} `{oci_tag}`"
+                )
 
         values_entries = release.get("values") or []
         if not isinstance(values_entries, list):

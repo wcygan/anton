@@ -4,9 +4,15 @@ kind: HelmRelease
 metadata:
   name: cloudflare-tunnel
 spec:
-  chartRef:
+  chart:
     kind: OCIRepository
-    name: cloudflare-tunnel
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.5.2
+      layerSelector:
+        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+        operation: copy
   interval: 1h
   values:
     controllers:

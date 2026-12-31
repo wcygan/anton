@@ -4,9 +4,15 @@ kind: HelmRelease
 metadata:
   name: external-secrets
 spec:
-  chartRef:
+  chart:
     kind: OCIRepository
-    name: external-secrets
+    spec:
+      url: oci://ghcr.io/external-secrets/charts/external-secrets
+      ref:
+        tag: 3.0.0
+      layerSelector:
+        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+        operation: copy
   interval: 1h
   values:
     installCRDs: true

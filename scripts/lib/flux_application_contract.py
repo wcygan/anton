@@ -96,6 +96,64 @@ def _top_level_kind(document: str) -> str | None:
     return _unquote(match.group(1)) if match else None
 
 
+def _has_inline_oci_chart(text: str) -> bool:
+    for document in _yaml_documents(text):
+        kind = _top_level_kind(document)
+        if kind is not None and kind != "HelmRelease":
+            continue
+        in_spec = False
+        spec_indent = 0
+        spec_child_indent: int | None = None
+        in_chart = False
+        chart_indent = 0
+        chart_child_indent: int | None = None
+        for line in document.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if not in_spec:
+                if indent == 0 and re.match(r"^spec:\s*(?:#.*)?$", line):
+                    in_spec = True
+                    spec_indent = 0
+                    spec_child_indent = None
+                continue
+            if indent <= spec_indent:
+                in_spec = False
+                in_chart = False
+                continue
+            if in_chart:
+                if indent <= chart_indent:
+                    in_chart = False
+                else:
+                    if chart_child_indent is None:
+                        chart_child_indent = indent
+                    if indent == chart_child_indent:
+                        kind_match = re.match(
+                            r"^\s+kind:\s*(?P<value>[^#\n]+?)\s*(?:#.*)?$", line
+                        )
+                        if kind_match and _unquote(kind_match.group("value")) == "OCIRepository":
+                            return True
+                    continue
+            if spec_child_indent is None:
+                spec_child_indent = indent
+            if indent == spec_child_indent:
+                chart_match = re.match(
+                    r"^\s+chart:\s*(?P<inline>[^#]*?)\s*(?:#.*)?$", line
+                )
+                if chart_match:
+                    inline = chart_match.group("inline").strip()
+                    if inline.startswith("{") and re.search(
+                        r"""\bkind\s*:\s*['"]?OCIRepository['"]?(?:\s*[,}]|$)""",
+                        inline,
+                    ):
+                        return True
+                    in_chart = True
+                    chart_indent = indent
+                    chart_child_indent = None
+    return False
+
+
 def _has_raw_material(text: str) -> bool:
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -265,14 +323,24 @@ def _shape_violations(app_root: Path, root: Path) -> list[Violation]:
 
     helmrelease = app_root / "app" / "helmrelease.yaml"
     sources = [app_root / "app" / name for name in SOURCE_FILES if (app_root / "app" / name).exists()]
-    if helmrelease.exists() and len(sources) != 1:
-        violations.append(
-            Violation(
-                "flux.source.count",
-                app_root / "app",
-                f"Helm applications need exactly one chart source; found {len(sources)}",
+    if helmrelease.exists():
+        inline_oci = _has_inline_oci_chart(_read(helmrelease))
+        if inline_oci and sources:
+            violations.append(
+                Violation(
+                    "flux.source.count",
+                    app_root / "app",
+                    f"Helm applications with inline OCIRepository must not also define external chart sources; found {len(sources)}",
+                )
             )
-        )
+        elif not inline_oci and len(sources) != 1:
+            violations.append(
+                Violation(
+                    "flux.source.count",
+                    app_root / "app",
+                    f"Helm applications need either inline spec.chart.kind: OCIRepository or exactly one external chart source; found {len(sources)}",
+                )
+            )
     if not helmrelease.exists() and app_kustomization.exists():
         if not _has_raw_material(_read(app_kustomization)):
             violations.append(

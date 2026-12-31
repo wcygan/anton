@@ -260,6 +260,22 @@ url = "https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-x86
 checksum = "sha256:11900d0d5422481b8991367e94ae4951f351060948e3ba8cd5d7436c6bc8ae0d"
 url = "https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-aarch64-apple-darwin.tar.gz"
 
+[[tools."github:home-operations/flate"]]
+version = "v0.8.3"
+backend = "github:home-operations/flate"
+
+[tools."github:home-operations/flate"."platforms.linux-x64"]
+checksum = "sha256:b014584efef9ce2f6525f0c08ba5aaba6ee17310721b94ffe38d6c8bc44ef322"
+url = "https://github.com/home-operations/flate/releases/download/v0.8.3/flate_0.8.3_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/home-operations/flate/releases/assets/931409782"
+provenance = "github-attestations"
+
+[tools."github:home-operations/flate"."platforms.macos-arm64"]
+checksum = "sha256:8c38f9f2bc67671a2ea20411dd930ed662334315a2469bff7d385a75f0f47c13"
+url = "https://github.com/home-operations/flate/releases/download/v0.8.3/flate_0.8.3_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/home-operations/flate/releases/assets/931409786"
+provenance = "github-attestations"
+
 [[tools.python]]
 version = "3.15.3"
 backend = "core:python"

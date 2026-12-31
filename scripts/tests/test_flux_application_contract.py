@@ -91,6 +91,74 @@ class FluxApplicationContractTests(unittest.TestCase):
             )
             self.assertIn("flux.source.count", self.codes(root))
 
+    def test_accepts_inline_oci_helm_application(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = self.create_raw_app(root, "default", "demo")
+            app.joinpath("app", "resource.yaml").unlink()
+            app.joinpath("app", "helmrelease.yaml").write_text(
+                "---\n"
+                "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                "kind: HelmRelease\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "spec:\n"
+                "  chart:\n"
+                "    kind: OCIRepository\n"
+                "    spec:\n"
+                "      url: oci://ghcr.io/example/charts/demo\n"
+                "      ref:\n"
+                "        tag: 1.0.0\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_repository(root), [])
+
+    def test_rejects_inline_oci_mixed_with_external_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = self.create_raw_app(root, "default", "demo")
+            app.joinpath("app", "resource.yaml").unlink()
+            app.joinpath("app", "helmrelease.yaml").write_text(
+                "---\n"
+                "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                "kind: HelmRelease\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "spec:\n"
+                "  chart:\n"
+                "    kind: OCIRepository\n"
+                "    spec:\n"
+                "      url: oci://ghcr.io/example/charts/demo\n",
+                encoding="utf-8",
+            )
+            app.joinpath("app", "ocirepository.yaml").write_text(
+                "apiVersion: source.toolkit.fluxcd.io/v1\nkind: OCIRepository\n", encoding="utf-8"
+            )
+            self.assertIn("flux.source.count", self.codes(root))
+
+    def test_rejects_helm_application_without_inline_oci_or_external_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = self.create_raw_app(root, "default", "demo")
+            app.joinpath("app", "resource.yaml").unlink()
+            app.joinpath("app", "helmrelease.yaml").write_text(
+                "---\n"
+                "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                "kind: HelmRelease\n"
+                "spec:\n"
+                "  chart:\n"
+                "    spec:\n"
+                "      chart: demo\n"
+                "      sourceRef:\n"
+                "        kind: OCIRepository\n"
+                "        name: demo\n"
+                "  values:\n"
+                "    chart:\n"
+                "      kind: OCIRepository\n",
+                encoding="utf-8",
+            )
+            self.assertIn("flux.source.count", self.codes(root))
+
     def test_requires_namespace_registration(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

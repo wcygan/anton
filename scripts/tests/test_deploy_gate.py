@@ -195,6 +195,18 @@ class WorkflowTests(unittest.TestCase):
             )
         )
 
+    def test_render_job_uses_flate_and_keeps_required_name(self):
+        render = self.jobs["render"]
+        self.assertEqual(render["name"], "Render")
+        commands = [step.get("run", "") for step in render["steps"]]
+        self.assertTrue(
+            any(
+                "flate test" in command
+                and "scripts/data/flate-cluster-secrets.yaml" in command
+                for command in commands
+            )
+        )
+
 
 class FluxSourceTests(unittest.TestCase):
     def test_flux_reconciles_only_the_promoted_branch(self):

@@ -48,64 +48,77 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write # post or update the flux-local diff PR comment
-    strategy:
-      matrix:
-        resources: ["helmrelease", "kustomization"]
-      max-parallel: 4
-      fail-fast: false
+      pull-requests: write # post or update the flate diff PR comment
+    env:
+      # Install only flate instead of all of .mise.toml.
+      MISE_EXEC_AUTO_INSTALL: "false"
     if: ${{ needs.pre-job.outputs.any_changed == 'true' }}
     steps:
-      - name: Checkout Pull Request Branch
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: pull
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout Default Branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install tools
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          ref: "${{ github.event.repository.default_branch }}"
-          path: default
-          persist-credentials: false
+          install_args: github:home-operations/flate
 
-      - name: Run flux-local diff
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0@sha256:c0be852e30f299ce6a220cc992b0c21a2a0b0684cc17713b9d718e18d9c8beff
-        with:
-          args: >-
-            diff ${{ matrix.resources }}
-            --unified 6
-            --path /github/workspace/pull/kubernetes/flux/cluster
-            --path-orig /github/workspace/default/kubernetes/flux/cluster
-            --strip-attrs "helm.sh/chart,checksum/config,app.kubernetes.io/version,chart"
-            --limit-bytes 10000
-            --all-namespaces
-            --sources "flux-system"
-            --skip-invalid-kustomization-paths
-            --output-file diff.patch
+      - name: Run flate diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            base="HEAD^1"
+          else
+            base="${BASE_SHA}"
+          fi
+          mise exec -- flate diff \
+            --no-progress \
+            -o github \
+            --base "${base}" \
+            -p ./kubernetes/apps \
+            --supply scripts/data/flate-cluster-secrets.yaml \
+            > diff.patch
 
       - name: Generate Diff
         id: diff
         run: |
-          cat diff.patch;
+          set -euo pipefail
+          if [ ! -s diff.patch ]; then
+            echo "has_diff=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          cat diff.patch
           {
-              echo 'diff<<EOF'
-              cat diff.patch
-              echo EOF
-          } >> "$GITHUB_OUTPUT";
+            echo "### Flux Diff"
+            echo '```diff'
+            cat diff.patch
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          max_bytes=60000
+          size="$(wc -c < diff.patch | tr -d '[:space:]')"
+          delimiter="FLATE_DIFF_EOF_${RANDOM}${RANDOM}"
           {
-              echo "### Diff"
-              echo '```diff'
+            echo "has_diff=true"
+            echo "diff<<${delimiter}"
+            if [ "${size}" -gt "${max_bytes}" ]; then
+              head -c "${max_bytes}" diff.patch
+              printf '\n... (truncated: %s bytes total; see workflow summary)\n' "${size}"
+            else
               cat diff.patch
-              echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "${delimiter}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Add Comment
-        if: ${{ steps.diff.outputs.diff != '' }}
+        if: ${{ steps.diff.outputs.has_diff == 'true' }}
         continue-on-error: true
         uses: mshick/add-pr-comment@ec328af66588ab8f77cdeb2c264f14aba45bbf59 # v3.12
         with:
-          message-id: "${{ github.event.pull_request.number }}/kubernetes/${{ matrix.resources }}"
+          message-id: "${{ github.event.pull_request.number }}/kubernetes/flate"
           message-failure: Diff was not successful
           message: |
             ```diff

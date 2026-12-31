@@ -25,6 +25,19 @@
   kubernetes: {
     managerFilePatterns: ["/(^|/)kubernetes/.+\\.ya?ml$/"],
   },
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Process inline OCIRepository chart specs in Flux HelmReleases",
+      managerFilePatterns: ["/(^|/)helmrelease\\.ya?ml$/"],
+      matchStrings: [
+        "\\n\\s+url: oci://(?<depName>\\S+)\\n\\s+ref:\\n\\s+tag: (?<currentValue>\\S+)",
+      ],
+      datasourceTemplate: "docker",
+      depTypeTemplate: "HelmChart",
+      packageNameTemplate: "{{{replace '^mirror\\.gcr\\.io/' 'docker.io/' depName}}}",
+    },
+  ],
   packageRules: [
     {
       description: "Group GitHub Actions updates",
@@ -112,7 +125,7 @@
     },
     {
       description: "Auto-merge low-risk cluster utility chart patches via PR after 7-day cooldown and passing CI",
-      matchManagers: ["flux"],
+      matchManagers: ["flux", "custom.regex"],
       matchDatasources: ["docker"],
       matchPackageNames: [
         "ghcr.io/stakater/charts/reloader",

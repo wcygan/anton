@@ -26,6 +26,7 @@ def _write_fixture(
     helmfile_chart: str = "oci://ghcr.io/example/charts/demo",
     oci_url: str = "oci://ghcr.io/example/charts/demo",
     include_oci: bool = True,
+    inline_oci: bool = False,
     include_template: bool = True,
     include_helmrelease: bool = True,
     include_spec_values: bool = True,
@@ -63,12 +64,23 @@ def _write_fixture(
             encoding="utf-8",
         )
     if include_helmrelease:
+        chart_block = (
+            "  chart:\n"
+            "    kind: OCIRepository\n"
+            "    spec:\n"
+            f"      url: {oci_url}\n"
+            "      ref:\n"
+            f"        tag: {oci_tag}\n"
+            if inline_oci
+            else ""
+        )
         body = (
             "apiVersion: helm.toolkit.fluxcd.io/v2\n"
             "kind: HelmRelease\n"
             "metadata:\n"
             "  name: demo\n"
             "spec:\n"
+            + chart_block
             + ("  values:\n    replicaCount: 1\n" if include_spec_values else "  interval: 1h\n")
         )
         (app_dir / "helmrelease.yaml").write_text(body, encoding="utf-8")
@@ -88,6 +100,43 @@ class BootstrapParityContractTests(unittest.TestCase):
             errors, checked = MOD.validate(root)
             self.assertEqual(errors, [])
             self.assertEqual(checked, 1)
+
+    def test_inline_oci_matching_fixture_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(root, include_oci=False, inline_oci=True)
+            errors, checked = MOD.validate(root)
+            self.assertEqual(errors, [])
+            self.assertEqual(checked, 1)
+
+    def test_inline_oci_rejects_version_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(
+                root,
+                include_oci=False,
+                inline_oci=True,
+                helmfile_version="1.2.3",
+                oci_tag="1.2.4",
+            )
+            errors, _ = MOD.validate(root)
+            self.assertTrue(
+                any("bootstrap version `1.2.3`" in e and "1.2.4" in e for e in errors), errors
+            )
+
+    def test_inline_oci_rejects_chart_url_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(
+                root,
+                include_oci=False,
+                inline_oci=True,
+                oci_url="oci://ghcr.io/other/charts/demo",
+            )
+            errors, _ = MOD.validate(root)
+            self.assertTrue(
+                any("bootstrap chart" in e and "spec.chart.spec.url" in e for e in errors), errors
+            )
 
     def test_rejects_version_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,9 +4,15 @@ kind: HelmRelease
 metadata:
   name: flux-instance
 spec:
-  chartRef:
+  chart:
     kind: OCIRepository
-    name: flux-instance
+    spec:
+      url: oci://ghcr.io/controlplaneio-fluxcd/charts/flux-instance
+      ref:
+        tag: 0.66.0
+      layerSelector:
+        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+        operation: copy
   interval: 1h
   values:
     instance:
@@ -15,8 +21,10 @@ spec:
         version: 2.x
       cluster:
         networkPolicy: false
+        size: medium
       components:
         - source-controller
+        - source-watcher
         - kustomize-controller
         - helm-controller
         - notification-controller
@@ -33,34 +41,6 @@ spec:
           app.kubernetes.io/name: flux
       kustomize:
         patches:
-          - # Increase the number of workers
-            patch: |
-              - op: add
-                path: /spec/template/spec/containers/0/args/-
-                value: --concurrent=10
-              - op: add
-                path: /spec/template/spec/containers/0/args/-
-                value: --requeue-dependency=5s
-            target:
-              kind: Deployment
-              name: (kustomize-controller|helm-controller|source-controller)
-          - # Increase the memory limits
-            patch: |
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: all
-              spec:
-                template:
-                  spec:
-                    containers:
-                      - name: manager
-                        resources:
-                          limits:
-                            memory: 1Gi
-            target:
-              kind: Deployment
-              name: (kustomize-controller|helm-controller|source-controller)
           - # Reserve memory against observed controller peaks.
             patch: |-
               apiVersion: apps/v1
@@ -123,20 +103,6 @@ spec:
             target:
               kind: Deployment
               name: kustomize-controller
-          - # Enable Helm repositories caching
-            patch: |
-              - op: add
-                path: /spec/template/spec/containers/0/args/-
-                value: --helm-cache-max-size=20
-              - op: add
-                path: /spec/template/spec/containers/0/args/-
-                value: --helm-cache-ttl=60m
-              - op: add
-                path: /spec/template/spec/containers/0/args/-
-                value: --helm-cache-purge-interval=5m
-            target:
-              kind: Deployment
-              name: source-controller
           - # Flux near OOM detection for Helm
             patch: |
               - op: add

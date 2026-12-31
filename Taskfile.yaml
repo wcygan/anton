@@ -89,6 +89,18 @@ tasks:
     preconditions:
       - which actionlint flux kubeconform kustomize python3 shellcheck talosctl yq zizmor
 
+  flate:test:
+    desc: Render and validate all Flux Kustomizations and HelmReleases with flate
+    cmd: >-
+      flate test
+      --no-progress
+      --strict-substitutions
+      -p ./kubernetes/apps
+      --supply scripts/data/flate-cluster-secrets.yaml
+    preconditions:
+      - which flate
+      - test -f scripts/data/flate-cluster-secrets.yaml
+
   hooks:install:
     desc: Install the pre-push hook that runs contracts:fast on every pushed commit
     cmd: scripts/install-git-hooks.sh

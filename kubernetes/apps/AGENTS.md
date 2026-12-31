@@ -5,7 +5,7 @@ Goal: Maintain Flux-managed applications using Anton's 3-file pattern.
 Success means:
 - Each app has a namespace entry, a Flux `ks.yaml`, and an `app/kustomization.yaml`.
 - `ks.yaml` points at `./kubernetes/apps/<namespace>/<app>/app` and uses `postBuild.substituteFrom` with `cluster-secrets` when substitutions are needed.
-- Helm apps use `helmrelease.yaml` plus `ocirepository.yaml` when upstream publishes OCI charts, or `helmrepository.yaml` when OCI is unavailable.
+- Helm apps use `helmrelease.yaml` with inline `chart.kind: OCIRepository` when upstream publishes OCI charts, or `helmrelease.yaml` plus `helmrepository.yaml` when OCI is unavailable.
 - Raw upstream manifests use an explicit `GitRepository` or vendored raw file pattern that matches existing siblings.
 
 Stop when: the app shape matches an existing sibling, validation passes, and live reconciliation is left to Flux or explicit operator action.
