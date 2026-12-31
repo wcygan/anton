@@ -91,3 +91,4 @@ flowchart LR
 | 0047 | [Defer tuppr for GitOps-driven Talos and Kubernetes upgrades](0047-defer-tuppr-gitops-os-upgrades.md) | Deferred | 2026-12-31 |
 | 0048 | [Retire Spegel on the minimal cluster baseline](0048-retire-spegel-on-minimal-baseline.md) | Accepted | 2026-12-31 |
 | 0049 | [Adopt agent-sandbox with gVisor and Kata Containers](0049-adopt-agent-sandbox-gvisor-kata.md) | Accepted | 2026-12-31 |
+| 0050 | [Defer a persistent sandbox runtime until isolation and recovery are proven](0050-defer-persistent-sandbox-runtime.md) | Deferred | 2026-12-31 |
