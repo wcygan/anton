@@ -12,9 +12,8 @@ spec:
         kind: Secret
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: cloudflare-tunnel
   targetNamespace: network
   # `cloudflare-dns` owns the DNSEndpoint CRD that this app authors;
   # `envoy-gateway` owns the `envoy-external` Gateway that cloudflared routes

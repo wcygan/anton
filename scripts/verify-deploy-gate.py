@@ -19,6 +19,7 @@ Exit codes: 0 pass, 1 fail, 3 not settled yet.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -38,6 +39,7 @@ WORKFLOW = "deploy-gate.yaml"
 # (part of contracts:fast) rejects; the hook journey commits it to prove a refusal.
 PROBE = "docs/docs/verify-deploy-gate-probe.md"
 CLOCK_SKEW = 5  # seconds allowed between this machine's clock and GitHub's
+ORIGIN_REVISION_KEY = "org.opencontainers.image.revision"
 PASS, WAIT, FAIL = "pass", "wait", "fail"
 EXIT = {PASS: 0, FAIL: 1, WAIT: 3}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -86,6 +88,166 @@ def overall(statuses):
     if FAIL in statuses:
         return FAIL
     return WAIT if WAIT in statuses else PASS
+
+
+def is_flux_system_git(kind, name, namespace="flux-system"):
+    return (
+        (kind or "GitRepository") == "GitRepository"
+        and name == "flux-system"
+        and (namespace or "flux-system") == "flux-system"
+    )
+
+
+def is_flux_system_generator(generator):
+    return any(
+        is_flux_system_git(src.get("kind"), src.get("name"), src.get("namespace"))
+        for src in generator.get("sources", [])
+    )
+
+
+def expected_sources_digest(generator, source):
+    """Compute source-watcher's observedSourcesDigest for a single-source flux-system generator."""
+    sources = generator.get("sources", [])
+    if len(sources) != 1:
+        return None
+    src = sources[0]
+    if not is_flux_system_git(src.get("kind"), src.get("name"), src.get("namespace")):
+        return None
+    alias = src.get("alias")
+    digest, revision, url = source.get("digest"), source.get("revision"), source.get("url")
+    if not (alias and digest and revision and url):
+        return None
+    payload = f"{alias}=[digest={digest},revision={revision},url={url}]".encode("utf-8")
+    return f"sha256:{hashlib.sha256(payload).hexdigest()}"
+
+
+def kustomization_ea_key(kustomization):
+    if kustomization.get("source_kind") != "ExternalArtifact":
+        return None
+    source_ns = kustomization.get("source_namespace") or kustomization["name"].split("/", 1)[0]
+    return f"{source_ns}/{kustomization['source']}"
+
+
+def evaluate_artifacts(state):
+    """Check every flux-system-backed ArtifactGenerator and its generated ExternalArtifacts."""
+    generators = [g for g in state.get("artifact_generators", []) if is_flux_system_generator(g)]
+    if not generators:
+        return None
+    source = state["source"]
+    revision = source["revision"]
+    artifacts_by_name = {ea["name"]: ea for ea in state.get("external_artifacts", [])}
+    lagging, failed = [], []
+    generated = set()
+    for generator in generators:
+        if generator["ready"] == "Unknown" or generator["reason"] in ("Progressing", "DependencyNotReady"):
+            lagging.append(generator["name"])
+            continue
+        if generator["ready"] != "True":
+            failed.append(f"{generator['name']} ({generator['reason']})")
+            continue
+        expected_digest = expected_sources_digest(generator, source)
+        observed_digest = generator.get("observed_sources_digest")
+        if expected_digest and observed_digest and observed_digest != expected_digest:
+            lagging.append(f"{generator['name']} (stale sources digest)")
+            continue
+        inventory = generator.get("inventory", [])
+        if not inventory:
+            lagging.append(f"{generator['name']} (no generated artifacts)")
+            continue
+        for entry in inventory:
+            ea_name = entry["name"]
+            generated.add(ea_name)
+            ea = artifacts_by_name.get(ea_name)
+            if ea is None:
+                lagging.append(f"{ea_name} (missing ExternalArtifact)")
+            elif ea["ready"] == "Unknown" or ea["reason"] in ("Progressing", "DependencyNotReady"):
+                lagging.append(ea_name)
+            elif ea["ready"] != "True":
+                failed.append(f"{ea_name} ({ea['reason']})")
+            elif not ea.get("revision"):
+                lagging.append(f"{ea_name} (no artifact revision)")
+            elif entry.get("digest") and ea.get("digest") and ea["digest"] != entry["digest"]:
+                lagging.append(f"{ea_name} (digest mismatch)")
+            elif ea.get("origin_revision") and revision and ea["origin_revision"] != revision:
+                lagging.append(f"{ea_name} (stale origin)")
+    if failed:
+        return FAIL, "not Ready: " + ", ".join(sorted(failed))
+    if lagging:
+        return WAIT, f"{len(lagging)} artifact(s) still generating: " + ", ".join(sorted(lagging)[:8])
+    return PASS, f"{len(generators)} ArtifactGenerator(s) published {len(generated)} ExternalArtifact(s) for {revision}"
+
+
+def evaluate_apply(state):
+    """Check GitRepository/flux-system and ExternalArtifact-backed Kustomizations."""
+    revision = state["source"]["revision"]
+    artifacts_by_name = {ea["name"]: ea for ea in state.get("external_artifacts", [])}
+    lagging, failed = [], []
+    git_root, ea_apps = 0, 0
+    for kustomization in state["kustomizations"]:
+        ea_key = kustomization_ea_key(kustomization)
+        on_flux_git = is_flux_system_git(
+            kustomization.get("source_kind"),
+            kustomization.get("source"),
+            kustomization.get("source_namespace"),
+        )
+        if on_flux_git:
+            git_root += 1
+        elif ea_key is not None:
+            ea_apps += 1
+        if kustomization["ready"] == "True":
+            if on_flux_git and kustomization["applied"] != revision:
+                lagging.append(kustomization["name"])
+            elif ea_key is not None:
+                ea = artifacts_by_name.get(ea_key)
+                if ea is None:
+                    lagging.append(f"{kustomization['name']} (missing ExternalArtifact {ea_key})")
+                elif ea["ready"] == "Unknown" or ea["reason"] in ("Progressing", "DependencyNotReady"):
+                    lagging.append(kustomization["name"])
+                elif ea["ready"] != "True":
+                    failed.append(f"{kustomization['name']} (ExternalArtifact {ea_key} {ea['reason']})")
+                elif not ea.get("revision") or kustomization["applied"] != ea["revision"]:
+                    lagging.append(kustomization["name"])
+        elif kustomization["ready"] == "Unknown" or kustomization["reason"] in ("Progressing", "DependencyNotReady"):
+            lagging.append(kustomization["name"])
+        else:
+            failed.append(f"{kustomization['name']} ({kustomization['reason']})")
+    if failed:
+        return FAIL, "not Ready: " + ", ".join(sorted(failed))
+    if lagging:
+        return WAIT, f"{len(lagging)} Kustomization(s) still applying: " + ", ".join(sorted(lagging)[:8])
+    if ea_apps:
+        return PASS, f"all {git_root} GitRepository and {ea_apps} ExternalArtifact Kustomizations applied {revision}"
+    return PASS, f"all {git_root} Kustomizations on flux-system applied {revision}"
+
+
+def cluster_applied(cluster, revision):
+    """True when flux-system Kustomizations, ArtifactGenerators, and ExternalArtifact apps settled on revision."""
+    if cluster["source"]["revision"] != revision:
+        return False
+    artifacts = evaluate_artifacts(cluster)
+    if artifacts is not None and artifacts[0] != PASS:
+        return False
+    artifacts_by_name = {ea["name"]: ea for ea in cluster.get("external_artifacts", [])}
+    for kustomization in cluster["kustomizations"]:
+        ea_key = kustomization_ea_key(kustomization)
+        if is_flux_system_git(
+            kustomization.get("source_kind"),
+            kustomization.get("source"),
+            kustomization.get("source_namespace"),
+        ):
+            if kustomization["ready"] != "True" or kustomization["applied"] != revision:
+                return False
+        elif ea_key is not None:
+            ea = artifacts_by_name.get(ea_key)
+            if (
+                kustomization["ready"] != "True"
+                or ea is None
+                or ea["ready"] != "True"
+                or not ea.get("revision")
+                or kustomization["applied"] != ea["revision"]
+            ):
+                return False
+    return True
 
 
 # ---------------------------------------------------------------- evaluation
@@ -140,22 +302,11 @@ def evaluate_steady(state):
         else:
             add("fetch", WAIT, f"Flux is at {revision}; deploy is {short(deploy)} (the source polls every minute)")
 
-    lagging, failed = [], []
-    for kustomization in state["kustomizations"]:
-        if kustomization["ready"] == "True":
-            if kustomization["source"] == "flux-system" and kustomization["applied"] != revision:
-                lagging.append(kustomization["name"])
-        elif kustomization["ready"] == "Unknown" or kustomization["reason"] in ("Progressing", "DependencyNotReady"):
-            lagging.append(kustomization["name"])
-        else:
-            failed.append(f"{kustomization['name']} ({kustomization['reason']})")
-    root = sum(1 for k in state["kustomizations"] if k["source"] == "flux-system")
-    if failed:
-        add("apply", FAIL, "not Ready: " + ", ".join(sorted(failed)))
-    elif lagging:
-        add("apply", WAIT, f"{len(lagging)} Kustomization(s) still applying: " + ", ".join(sorted(lagging)[:8]))
-    else:
-        add("apply", PASS, f"all {root} Kustomizations on flux-system applied {revision}")
+    artifacts = evaluate_artifacts(state)
+    if artifacts is not None:
+        add("artifacts", *artifacts)
+
+    add("apply", *evaluate_apply(state))
     return checks
 
 
@@ -228,23 +379,89 @@ def ready(obj):
     return "Unknown", "NoReadyCondition"
 
 
+def parse_cluster(repo, instance, kustomizations, artifact_generators=(), external_artifacts=()):
+    repo_artifact = repo.get("status", {}).get("artifact") or {}
+    parsed_kustomizations = []
+    for k in kustomizations:
+        source_ref_obj = k["spec"].get("sourceRef") or {}
+        ks_ns = k["metadata"]["namespace"]
+        parsed_kustomizations.append({
+            "name": f"{ks_ns}/{k['metadata']['name']}",
+            "source": source_ref_obj.get("name"),
+            "source_kind": source_ref_obj.get("kind"),
+            "source_namespace": source_ref_obj.get("namespace") or ks_ns,
+            "applied": k.get("status", {}).get("lastAppliedRevision"),
+            "ready": ready(k)[0],
+            "reason": ready(k)[1],
+        })
+    parsed_generators = []
+    for g in artifact_generators:
+        g_ns = g["metadata"]["namespace"]
+        parsed_generators.append({
+            "name": f"{g_ns}/{g['metadata']['name']}",
+            "ready": ready(g)[0],
+            "reason": ready(g)[1],
+            "observed_sources_digest": g.get("status", {}).get("observedSourcesDigest", ""),
+            "sources": [
+                {
+                    "alias": src.get("alias", ""),
+                    "kind": src.get("kind", ""),
+                    "name": src.get("name", ""),
+                    "namespace": src.get("namespace") or g_ns,
+                }
+                for src in g.get("spec", {}).get("sources", [])
+            ],
+            "inventory": [
+                {
+                    "kind": entry.get("kind") or "ExternalArtifact",
+                    "name": f"{entry.get('namespace') or g_ns}/{entry['name']}",
+                    "digest": entry.get("digest", ""),
+                }
+                for entry in g.get("status", {}).get("inventory", [])
+                if (entry.get("kind") or "ExternalArtifact") == "ExternalArtifact"
+            ],
+        })
+    parsed_artifacts = []
+    for ea in external_artifacts:
+        ea_ns = ea["metadata"]["namespace"]
+        ea_artifact = ea.get("status", {}).get("artifact") or {}
+        ea_metadata = ea_artifact.get("metadata") or {}
+        ea_source = ea.get("spec", {}).get("sourceRef") or {}
+        parsed_artifacts.append({
+            "name": f"{ea_ns}/{ea['metadata']['name']}",
+            "ready": ready(ea)[0],
+            "reason": ready(ea)[1],
+            "revision": ea_artifact.get("revision", ""),
+            "digest": ea_artifact.get("digest", ""),
+            "origin_revision": ea_metadata.get(ORIGIN_REVISION_KEY, ""),
+            "source_kind": ea_source.get("kind", ""),
+            "source": (
+                f"{ea_source.get('namespace') or ea_ns}/{ea_source['name']}"
+                if ea_source.get("name") else ""
+            ),
+        })
+    return {
+        "source": {
+            "ref": repo["spec"].get("ref"),
+            "revision": repo_artifact.get("revision", ""),
+            "digest": repo_artifact.get("digest", ""),
+            "url": repo_artifact.get("url", ""),
+            "ready": ready(repo)[0] == "True",
+        },
+        "instance": {"ref": instance["spec"].get("sync", {}).get("ref"), "ready": ready(instance)[0] == "True"},
+        "kustomizations": parsed_kustomizations,
+        "artifact_generators": parsed_generators,
+        "external_artifacts": parsed_artifacts,
+    }
+
+
 def read_cluster():
     repo = kube("-n", "flux-system", "get", "gitrepository", "flux-system")
     instance = kube("-n", "flux-system", "get", "fluxinstance", "flux")
     items = kube("get", "kustomizations.kustomize.toolkit.fluxcd.io", "-A")["items"]
-    return {
-        "source": {"ref": repo["spec"].get("ref"),
-                   "revision": repo.get("status", {}).get("artifact", {}).get("revision", ""),
-                   "ready": ready(repo)[0] == "True"},
-        "instance": {"ref": instance["spec"].get("sync", {}).get("ref"), "ready": ready(instance)[0] == "True"},
-        "kustomizations": [
-            {"name": f"{k['metadata']['namespace']}/{k['metadata']['name']}",
-             "source": k["spec"].get("sourceRef", {}).get("name"),
-             "applied": k.get("status", {}).get("lastAppliedRevision"),
-             "ready": ready(k)[0], "reason": ready(k)[1]}
-            for k in items
-        ],
-    }
+    generators = kube("get", "artifactgenerators.source.extensions.fluxcd.io", "-A")["items"]
+    artifacts = kube("get", "externalartifacts.source.toolkit.fluxcd.io", "-A")["items"]
+    return parse_cluster(repo, instance, items, generators, artifacts)
 
 
 def gate_runs():
@@ -327,11 +544,19 @@ def follow(args):
             observed.update(seen_sha=current, seen_at=now())
             print(f"{stamp(observed['seen_at'])}  Flux fetched {revision}", flush=True)
         if observed["seen_at"] is not None:
-            root = [k for k in cluster["kustomizations"] if k["source"] == "flux-system"]
-            if all(k["ready"] == "True" and k["applied"] == revision for k in root):
+            if cluster_applied(cluster, revision):
                 observed["applied_at"] = now()
-                print(f"{stamp(observed['applied_at'])}  all {len(root)} Kustomizations on flux-system applied it",
-                      flush=True)
+                git_root = sum(
+                    1 for k in cluster["kustomizations"]
+                    if is_flux_system_git(k.get("source_kind"), k.get("source"), k.get("source_namespace"))
+                )
+                ea_apps = sum(1 for k in cluster["kustomizations"] if kustomization_ea_key(k) is not None)
+                if ea_apps:
+                    print(f"{stamp(observed['applied_at'])}  all {git_root} GitRepository and {ea_apps} "
+                          "ExternalArtifact Kustomizations applied it", flush=True)
+                else:
+                    print(f"{stamp(observed['applied_at'])}  all {git_root} Kustomizations on flux-system applied it",
+                          flush=True)
                 break
         time.sleep(args.interval)
     target = observed["seen_sha"] or sha

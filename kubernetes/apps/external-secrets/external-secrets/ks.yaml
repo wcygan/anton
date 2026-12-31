@@ -8,9 +8,8 @@ spec:
   path: ./kubernetes/apps/external-secrets/external-secrets/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: external-secrets
   targetNamespace: external-secrets
   # `wait: true` so downstream apps (every ExternalSecret consumer) can
   # `dependsOn` this Kustomization and block until the ESO controller is Ready

@@ -2,10 +2,12 @@
 """Validate Anton's Kustomize-rendered manifests against Kubernetes & CRD JSON schemas.
 
 Runs `kustomize build` across `kubernetes/flux/cluster`, every active app under
-`kubernetes/apps/*/*/app`, every `kubernetes/apps/*/namespace.yaml`, and every
-`ks.yaml`, substitutes Flux `postBuild` placeholders with deterministic dummy
-values (no secrets required), and pipes the stream into `kubeconform --strict`
-pinned to the Kubernetes version in `talos/talenv.yaml`.
+`kubernetes/apps/*/*/app`, every namespace-level manifest under
+`kubernetes/apps/*/*.yaml` (excluding `kustomization.yaml`, so `namespace.yaml`
+and `artifactgenerator.yaml` are both validated), and every `ks.yaml`,
+substitutes Flux `postBuild` placeholders with deterministic dummy values (no
+secrets required), and pipes the stream into `kubeconform --strict` pinned to
+the Kubernetes version in `talos/talenv.yaml`.
 """
 
 from __future__ import annotations
@@ -78,7 +80,9 @@ def collect_manifests(root: Path) -> str:
         chunks.append(_kustomize_build(cluster_dir))
     apps_root = root / "kubernetes" / "apps"
     if apps_root.is_dir():
-        for ns_file in sorted(apps_root.glob("*/namespace.yaml")):
+        for ns_file in sorted(apps_root.glob("*/*.yaml")):
+            if ns_file.name == "kustomization.yaml":
+                continue
             chunks.append(ns_file.read_text(encoding="utf-8"))
         for kfile in sorted(apps_root.glob("*/*/app/kustomization.yaml")):
             chunks.append(_kustomize_build(kfile.parent))

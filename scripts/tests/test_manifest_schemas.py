@@ -48,18 +48,27 @@ class ManifestSchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing"):
                 MOD.read_kubernetes_version(Path(tmp))
 
-    def test_collect_manifests_includes_namespace_files(self) -> None:
+    def test_collect_manifests_includes_namespace_and_artifactgenerator_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            ns = root / "kubernetes" / "apps" / "demo" / "namespace.yaml"
-            ns.parent.mkdir(parents=True)
-            ns.write_text(
+            ns_dir = root / "kubernetes" / "apps" / "demo"
+            ns_dir.mkdir(parents=True)
+            (ns_dir / "namespace.yaml").write_text(
                 "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo\n",
+                encoding="utf-8",
+            )
+            (ns_dir / "artifactgenerator.yaml").write_text(
+                "apiVersion: source.extensions.fluxcd.io/v1beta1\nkind: ArtifactGenerator\nmetadata:\n  name: apps\n",
+                encoding="utf-8",
+            )
+            (ns_dir / "kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ./namespace.yaml\n",
                 encoding="utf-8",
             )
             stream = MOD.collect_manifests(root)
             self.assertIn("kind: Namespace", stream)
-            self.assertIn("name: demo", stream)
+            self.assertIn("kind: ArtifactGenerator", stream)
+            self.assertNotIn("kustomize.config.k8s.io/v1beta1", stream)
 
     def test_resolve_cache_dir_uses_env_and_cli_override(self) -> None:
         with patch.dict(os.environ, {"KUBECONFORM_CACHE_DIR": "/tmp/env-cache"}, clear=True):

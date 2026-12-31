@@ -34,8 +34,7 @@ spec:
   path: ./kubernetes/apps/kube-system/idle-mitigations/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: idle-mitigations
   targetNamespace: kube-system
   wait: false

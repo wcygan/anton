@@ -8,8 +8,7 @@ spec:
   path: ./kubernetes/apps/tailscale/tailscale-operator/app
   prune: false
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: tailscale-operator
   targetNamespace: tailscale
   wait: false

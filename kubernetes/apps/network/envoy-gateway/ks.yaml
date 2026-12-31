@@ -12,9 +12,8 @@ spec:
         kind: Secret
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: envoy-gateway
   targetNamespace: network
   # `wait: true` so downstream apps that author HTTPRoutes can `dependsOn`
   # this Kustomization and block until the Envoy Gateway controller is Ready,

@@ -6,12 +6,15 @@ and the cluster. Nothing here reaches GitHub, the cluster or a remote.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,11 +33,122 @@ docs = load("validate_documentation", ROOT / "scripts/validate-documentation.py"
 MAIN, OLD, AUX = "a" * 40, "b" * 40, "c" * 40
 AT_MAIN = f"refs/heads/deploy@sha1:{MAIN}"
 AT_OLD = f"refs/heads/deploy@sha1:{OLD}"
+REPO_URL_MAIN = f"http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/flux-system/{MAIN}.tar.gz"
+REPO_URL_OLD = f"http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/flux-system/{OLD}.tar.gz"
+REPO_DIGEST_MAIN = "sha256:" + "1" * 64
+REPO_DIGEST_OLD = "sha256:" + "0" * 64
+EA_DIGEST_UNCHANGED = "sha256:" + "2" * 64
+EA_DIGEST_NEW = "sha256:" + "3" * 64
+EA_REV_UNCHANGED = f"latest@{EA_DIGEST_UNCHANGED}"
+EA_REV_NEW = f"latest@{EA_DIGEST_NEW}"
 RUN_URL = "https://github.com/wcygan/anton/actions/runs/1"
 
 
-def kustomization(name, applied=AT_MAIN, ready="True", reason="ReconciliationSucceeded", source="flux-system"):
-    return {"name": name, "source": source, "applied": applied, "ready": ready, "reason": reason}
+def kustomization(
+    name,
+    applied=AT_MAIN,
+    ready="True",
+    reason="ReconciliationSucceeded",
+    source="flux-system",
+    source_kind="GitRepository",
+    source_namespace=None,
+):
+    if source_namespace is None:
+        source_namespace = "flux-system" if source_kind == "GitRepository" else name.split("/", 1)[0]
+    return {
+        "name": name,
+        "source": source,
+        "source_kind": source_kind,
+        "source_namespace": source_namespace,
+        "applied": applied,
+        "ready": ready,
+        "reason": reason,
+    }
+
+
+def external_artifact(
+    name,
+    revision=EA_REV_UNCHANGED,
+    digest=EA_DIGEST_UNCHANGED,
+    origin_revision=AT_MAIN,
+    ready="True",
+    reason="Succeeded",
+    source="flux-system/apps",
+):
+    return {
+        "name": name,
+        "ready": ready,
+        "reason": reason,
+        "revision": revision,
+        "digest": digest,
+        "origin_revision": origin_revision,
+        "source_kind": "ArtifactGenerator",
+        "source": source,
+    }
+
+
+def artifact_generator(
+    name="flux-system/apps",
+    inventory=None,
+    source=None,
+    observed_sources_digest=None,
+    ready="True",
+    reason="Succeeded",
+):
+    sources = [{"alias": "repo", "kind": "GitRepository", "name": "flux-system", "namespace": "flux-system"}]
+    gen = {
+        "name": name,
+        "ready": ready,
+        "reason": reason,
+        "observed_sources_digest": "",
+        "sources": sources,
+        "inventory": inventory if inventory is not None else [
+            {"kind": "ExternalArtifact", "name": "kube-system/reloader", "digest": EA_DIGEST_UNCHANGED},
+            {"kind": "ExternalArtifact", "name": "network/envoy-gateway", "digest": EA_DIGEST_NEW},
+        ],
+    }
+    if observed_sources_digest is not None:
+        gen["observed_sources_digest"] = observed_sources_digest
+    elif source is not None:
+        gen["observed_sources_digest"] = gate.expected_sources_digest(gen, source) or ""
+    return gen
+
+
+def artifact_state(**changes):
+    src = {
+        "ref": {"name": "refs/heads/deploy"},
+        "revision": AT_MAIN,
+        "digest": REPO_DIGEST_MAIN,
+        "url": REPO_URL_MAIN,
+        "ready": True,
+    }
+    snapshot = state(
+        source=src,
+        artifact_generators=[artifact_generator(source=src)],
+        external_artifacts=[
+            external_artifact("kube-system/reloader", revision=EA_REV_UNCHANGED, digest=EA_DIGEST_UNCHANGED),
+            external_artifact("network/envoy-gateway", revision=EA_REV_NEW, digest=EA_DIGEST_NEW),
+        ],
+        kustomizations=[
+            kustomization("flux-system/flux-system"),
+            kustomization("flux-system/cluster-apps"),
+            kustomization("flux-system/auxiliary-root", applied=f"refs/heads/main@sha1:{AUX}", source="auxiliary"),
+            kustomization(
+                "kube-system/reloader",
+                applied=EA_REV_UNCHANGED,
+                source="reloader",
+                source_kind="ExternalArtifact",
+            ),
+            kustomization(
+                "network/envoy-gateway",
+                applied=EA_REV_NEW,
+                source="envoy-gateway",
+                source_kind="ExternalArtifact",
+            ),
+        ],
+    )
+    snapshot.update(changes)
+    return snapshot
 
 
 def state(**changes):
@@ -191,6 +305,243 @@ class HookProbeTests(unittest.TestCase):
             errors = docs.validate(Path(root))
         name = Path(gate.PROBE).name
         self.assertIn(f"{name}: outside canonical sections", errors)
+
+
+class ArtifactGeneratorSteadyTests(unittest.TestCase):
+    def test_settled_artifact_generator_and_external_artifacts_pass(self):
+        result = statuses(artifact_state())
+        self.assertEqual(
+            {name: status for name, (status, _) in result.items()},
+            dict.fromkeys(["intent", "instance", "source", "promotion", "fetch", "artifacts", "apply"], "pass"),
+        )
+        self.assertIn("2 ExternalArtifact(s)", result["artifacts"][1])
+        self.assertIn("2 GitRepository and 2 ExternalArtifact Kustomizations", result["apply"][1])
+
+    def test_progressing_artifact_generator_waits(self):
+        snap = artifact_state()
+        snap["artifact_generators"][0]["ready"] = "Unknown"
+        snap["artifact_generators"][0]["reason"] = "Progressing"
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "wait")
+
+    def test_failed_artifact_generator_fails(self):
+        snap = artifact_state()
+        snap["artifact_generators"][0]["ready"] = "False"
+        snap["artifact_generators"][0]["reason"] = "BuildFailed"
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"], ("fail", "not Ready: flux-system/apps (BuildFailed)"))
+
+    def test_stale_observed_sources_digest_waits(self):
+        snap = artifact_state()
+        old_src = {"revision": AT_OLD, "digest": REPO_DIGEST_OLD, "url": REPO_URL_OLD}
+        snap["artifact_generators"][0]["observed_sources_digest"] = gate.expected_sources_digest(
+            snap["artifact_generators"][0], old_src
+        )
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "wait")
+        self.assertIn("stale sources digest", result["artifacts"][1])
+
+    def test_stale_external_artifact_origin_revision_waits(self):
+        snap = artifact_state()
+        snap["source"]["digest"] = ""
+        snap["external_artifacts"][0]["origin_revision"] = AT_OLD
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "wait")
+        self.assertIn("stale origin", result["artifacts"][1])
+
+    def test_missing_external_artifact_waits_in_artifacts_and_apply(self):
+        snap = artifact_state()
+        snap["external_artifacts"] = [snap["external_artifacts"][0]]
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "wait")
+        self.assertIn("network/envoy-gateway", result["artifacts"][1])
+        self.assertEqual(result["apply"][0], "wait")
+        self.assertIn("missing ExternalArtifact network/envoy-gateway", result["apply"][1])
+
+    def test_failed_external_artifact_fails_both_artifacts_and_apply(self):
+        snap = artifact_state()
+        snap["external_artifacts"][1]["ready"] = "False"
+        snap["external_artifacts"][1]["reason"] = "ArtifactFailed"
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "fail")
+        self.assertEqual(result["apply"][0], "fail")
+
+    def test_lagging_external_artifact_kustomization_waits(self):
+        snap = artifact_state()
+        snap["kustomizations"][-1]["applied"] = EA_REV_UNCHANGED
+        result = statuses(snap)
+        self.assertEqual(result["artifacts"][0], "pass")
+        self.assertEqual(result["apply"][0], "wait")
+        self.assertIn("network/envoy-gateway", result["apply"][1])
+
+
+class ArtifactGeneratorFollowTests(unittest.TestCase):
+    def test_cluster_applied_waits_for_generator_and_changed_app(self):
+        # 1. Source fetched AT_MAIN and cluster-apps applied AT_MAIN, but generator is still on AT_OLD.
+        stale_gen = artifact_state()
+        old_src = {"revision": AT_OLD, "digest": REPO_DIGEST_OLD, "url": REPO_URL_OLD}
+        stale_gen["artifact_generators"][0]["observed_sources_digest"] = gate.expected_sources_digest(
+            stale_gen["artifact_generators"][0], old_src
+        )
+        stale_gen["external_artifacts"][1]["origin_revision"] = AT_OLD
+        stale_gen["external_artifacts"][1]["revision"] = EA_REV_UNCHANGED
+        stale_gen["external_artifacts"][1]["digest"] = EA_DIGEST_UNCHANGED
+        stale_gen["kustomizations"][-1]["applied"] = EA_REV_UNCHANGED
+        self.assertFalse(gate.cluster_applied(stale_gen, AT_MAIN))
+
+        # 2. Generator published AT_MAIN and EA_REV_NEW for envoy-gateway, but envoy-gateway Kustomization lags.
+        lagging_ks = artifact_state()
+        lagging_ks["kustomizations"][-1]["applied"] = EA_REV_UNCHANGED
+        self.assertFalse(gate.cluster_applied(lagging_ks, AT_MAIN))
+
+        # 3. Unchanged reloader keeps EA_REV_UNCHANGED and changed envoy-gateway applied EA_REV_NEW.
+        settled = artifact_state()
+        self.assertTrue(gate.cluster_applied(settled, AT_MAIN))
+
+    def test_follow_polls_until_artifact_generator_and_external_artifact_ks_settle(self):
+        old_src = {
+            "ref": {"name": "refs/heads/deploy"},
+            "revision": AT_OLD,
+            "digest": REPO_DIGEST_OLD,
+            "url": REPO_URL_OLD,
+            "ready": True,
+        }
+        poll_old = artifact_state(
+            source=old_src,
+            artifact_generators=[artifact_generator(source=old_src)],
+            external_artifacts=[
+                external_artifact("kube-system/reloader", origin_revision=AT_OLD),
+                external_artifact("network/envoy-gateway", revision=EA_REV_UNCHANGED, digest=EA_DIGEST_UNCHANGED,
+                                  origin_revision=AT_OLD),
+            ],
+            kustomizations=[
+                kustomization("flux-system/flux-system", applied=AT_OLD),
+                kustomization("flux-system/cluster-apps", applied=AT_OLD),
+                kustomization("kube-system/reloader", applied=EA_REV_UNCHANGED, source="reloader",
+                              source_kind="ExternalArtifact"),
+                kustomization("network/envoy-gateway", applied=EA_REV_UNCHANGED, source="envoy-gateway",
+                              source_kind="ExternalArtifact"),
+            ],
+        )
+        poll_ag_stale = artifact_state(
+            artifact_generators=[artifact_generator(source=old_src)],
+            external_artifacts=[
+                external_artifact("kube-system/reloader", origin_revision=AT_OLD),
+                external_artifact("network/envoy-gateway", revision=EA_REV_UNCHANGED, digest=EA_DIGEST_UNCHANGED,
+                                  origin_revision=AT_OLD),
+            ],
+            kustomizations=[
+                kustomization("flux-system/flux-system", applied=AT_MAIN),
+                kustomization("flux-system/cluster-apps", applied=AT_MAIN),
+                kustomization("kube-system/reloader", applied=EA_REV_UNCHANGED, source="reloader",
+                              source_kind="ExternalArtifact"),
+                kustomization("network/envoy-gateway", applied=EA_REV_UNCHANGED, source="envoy-gateway",
+                              source_kind="ExternalArtifact"),
+            ],
+        )
+        poll_ks_lagging = artifact_state()
+        poll_ks_lagging["kustomizations"][-1]["applied"] = EA_REV_UNCHANGED
+        poll_settled = artifact_state()
+
+        snapshots = iter([poll_old, poll_ag_stale, poll_ks_lagging, poll_settled])
+        times = iter([
+            PROMOTED,
+            PROMOTED + timedelta(seconds=5),
+            PROMOTED + timedelta(seconds=18),
+        ])
+        args = type("Args", (), {"sha": MAIN, "timeout": 60, "interval": 0})()
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(gate, "fetch"),
+            patch.object(gate, "ref_sha", return_value=MAIN),
+            patch.object(gate, "is_ancestor", return_value=True),
+            patch.object(gate, "contains", side_effect=lambda newer, older: newer == older),
+            patch.object(gate, "read_cluster", side_effect=lambda: next(snapshots)),
+            patch.object(gate, "now", side_effect=lambda: next(times)),
+            patch.object(gate, "gate_runs", return_value=[RUN]),
+            patch.object(gate, "run_jobs", return_value=jobs()),
+            patch.object(gate.time, "sleep"),
+        ):
+            verdict, record = gate.follow(args)
+        self.assertEqual(verdict, "pass", record)
+        self.assertEqual(record["observed"]["seen_sha"], MAIN)
+        self.assertEqual(record["observed"]["seen_at"], gate.stamp(PROMOTED + timedelta(seconds=5)))
+        self.assertEqual(record["observed"]["applied_at"], gate.stamp(PROMOTED + timedelta(seconds=18)))
+
+
+class ParseClusterTests(unittest.TestCase):
+    def test_parse_cluster_extracts_crd_status_fields(self):
+        repo = {
+            "spec": {"ref": {"name": "refs/heads/deploy"}},
+            "status": {
+                "conditions": [{"type": "Ready", "status": "True", "reason": "Succeeded"}],
+                "artifact": {"revision": AT_MAIN, "digest": REPO_DIGEST_MAIN, "url": REPO_URL_MAIN},
+            },
+        }
+        instance = {
+            "spec": {"sync": {"ref": "refs/heads/deploy"}},
+            "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "ReconciliationSucceeded"}]},
+        }
+        kustomizations = [
+            {
+                "metadata": {"name": "cluster-apps", "namespace": "flux-system"},
+                "spec": {"sourceRef": {"kind": "GitRepository", "name": "flux-system", "namespace": "flux-system"}},
+                "status": {
+                    "lastAppliedRevision": AT_MAIN,
+                    "conditions": [{"type": "Ready", "status": "True", "reason": "ReconciliationSucceeded"}],
+                },
+            },
+            {
+                "metadata": {"name": "envoy-gateway", "namespace": "network"},
+                "spec": {"sourceRef": {"kind": "ExternalArtifact", "name": "envoy-gateway"}},
+                "status": {
+                    "lastAppliedRevision": EA_REV_NEW,
+                    "conditions": [{"type": "Ready", "status": "True", "reason": "ReconciliationSucceeded"}],
+                },
+            },
+        ]
+        ag_digest = gate.expected_sources_digest(
+            {"sources": [{"alias": "repo", "kind": "GitRepository", "name": "flux-system", "namespace": "flux-system"}]},
+            {"revision": AT_MAIN, "digest": REPO_DIGEST_MAIN, "url": REPO_URL_MAIN},
+        )
+        generators = [
+            {
+                "metadata": {"name": "apps", "namespace": "flux-system"},
+                "spec": {"sources": [{"alias": "repo", "kind": "GitRepository", "name": "flux-system"}]},
+                "status": {
+                    "conditions": [{"type": "Ready", "status": "True", "reason": "Succeeded"}],
+                    "observedSourcesDigest": ag_digest,
+                    "inventory": [
+                        {"kind": "Namespace", "name": "network", "digest": "sha256:ignored"},
+                        {"kind": "ExternalArtifact", "name": "envoy-gateway", "namespace": "network",
+                         "digest": EA_DIGEST_NEW},
+                    ],
+                },
+            }
+        ]
+        external_artifacts = [
+            {
+                "metadata": {"name": "envoy-gateway", "namespace": "network"},
+                "spec": {"sourceRef": {"kind": "ArtifactGenerator", "name": "apps", "namespace": "flux-system"}},
+                "status": {
+                    "conditions": [{"type": "Ready", "status": "True", "reason": "Succeeded"}],
+                    "artifact": {
+                        "revision": EA_REV_NEW,
+                        "digest": EA_DIGEST_NEW,
+                        "metadata": {gate.ORIGIN_REVISION_KEY: AT_MAIN},
+                    },
+                },
+            }
+        ]
+        parsed = gate.parse_cluster(repo, instance, kustomizations, generators, external_artifacts)
+        self.assertEqual(parsed["source"]["digest"], REPO_DIGEST_MAIN)
+        self.assertEqual(parsed["kustomizations"][1]["source_kind"], "ExternalArtifact")
+        self.assertEqual(parsed["kustomizations"][1]["source_namespace"], "network")
+        self.assertEqual(parsed["artifact_generators"][0]["inventory"], [
+            {"kind": "ExternalArtifact", "name": "network/envoy-gateway", "digest": EA_DIGEST_NEW}
+        ])
+        self.assertEqual(parsed["external_artifacts"][0]["origin_revision"], AT_MAIN)
+        self.assertTrue(gate.cluster_applied(parsed, AT_MAIN))
 
 
 if __name__ == "__main__":

@@ -12,8 +12,7 @@ spec:
         kind: Secret
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: flux-system
-    namespace: flux-system
+    kind: ExternalArtifact
+    name: cilium
   targetNamespace: kube-system
   wait: false
