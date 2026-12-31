@@ -51,6 +51,7 @@ class FluxChildDefaultsTests(unittest.TestCase):
                 self.assertEqual(child["spec"]["decryption"], {"provider": "sops"})
                 self.assertEqual(child["spec"]["deletionPolicy"], "WaitForTermination")
                 self.assertEqual(child["spec"]["retryInterval"], "2m")
+                self.assertEqual(child["spec"]["timeout"], "10m")
                 self.assertTrue(child["spec"]["prune"])
                 release = apply_patches({
                     "apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
