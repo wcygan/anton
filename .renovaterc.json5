@@ -39,16 +39,25 @@
     },
     {
       customType: "regex",
-      description: "Track Agent Sandbox image tags in HelmRelease values and SandboxTemplates",
+      description: "Track Agent Sandbox image tags and digests in HelmRelease values and SandboxTemplates",
       managerFilePatterns: [
         "/(^|/)kubernetes/apps/agent-sandbox-system/.+/helmrelease\\.ya?ml$/",
         "/(^|/)kubernetes/apps/sandboxes/.+/templates\\.ya?ml$/",
       ],
       matchStrings: [
         "\\n\\s+repository: (?<depName>registry\\.k8s\\.io/agent-sandbox/\\S+)\\n\\s+tag: (?<currentValue>\\S+)",
-        "\\n\\s+image: (?<depName>registry\\.k8s\\.io/agent-sandbox/\\S+):(?<currentValue>\\S+)",
+        "\\n\\s+image: (?<depName>registry\\.k8s\\.io/agent-sandbox/\\S+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?",
+        "\\n\\s+image: (?<depName>ghcr\\.io/wcygan/anton/dev-sandbox):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)",
       ],
       datasourceTemplate: "docker",
+    },
+    {
+      customType: "regex",
+      description: "Track annotated tool versions in Dockerfiles",
+      managerFilePatterns: ["/(^|/)docker/.+/Dockerfile$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\nARG [A-Z0-9_]+=(?<currentValue>\\S+)",
+      ],
     },
   ],
   packageRules: [
@@ -84,6 +93,7 @@
       matchPackageNames: [
         "/kubernetes-sigs\\/agent-sandbox$/",
         "/^registry\\.k8s\\.io\\/agent-sandbox\\//",
+        "ghcr.io/wcygan/anton/dev-sandbox",
       ],
       automerge: false,
     },

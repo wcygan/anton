@@ -2,9 +2,33 @@
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
 metadata:
-  name: coding-gvisor-pool
+  name: dev-gvisor-pool
 spec:
   replicas: 2
+  updateStrategy:
+    type: Recreate
+  sandboxTemplateRef:
+    name: dev-gvisor
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: dev-kata-pool
+spec:
+  replicas: 1
+  updateStrategy:
+    type: Recreate
+  sandboxTemplateRef:
+    name: dev-kata
+---
+# Cold pools (0 idle pods) keep legacy python-runtime-sandbox claims working on
+# demand without reserving idle memory alongside the primary dev-* warm pools.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: coding-gvisor-pool
+spec:
+  replicas: 0
   updateStrategy:
     type: Recreate
   sandboxTemplateRef:
@@ -15,7 +39,7 @@ kind: SandboxWarmPool
 metadata:
   name: coding-kata-pool
 spec:
-  replicas: 1
+  replicas: 0
   updateStrategy:
     type: Recreate
   sandboxTemplateRef:

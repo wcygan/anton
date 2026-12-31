@@ -2,6 +2,238 @@
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
+  name: dev-gvisor
+spec:
+  # Disable the controller's default Managed NetworkPolicy so it does not union
+  # an additive egress rule (which permits 100.64.0.0/10 and all ports) on top
+  # of our strict CiliumNetworkPolicy (`sandbox-isolation`).
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      runtimeClassName: gvisor
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ghcr.io/wcygan/anton/dev-sandbox:latest@sha256:1ace01b7cfa87f3ad52cd06f02dc216d588f03776794a468fd1500c65042b948
+          imagePullPolicy: IfNotPresent
+          args:
+            - --root-dir=/workspace
+            - --rest-port=8080
+            - --grpc-port=9090
+          env:
+            - name: HOME
+              value: /workspace
+            - name: TMPDIR
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
+            - name: UV_CACHE_DIR
+              value: /tmp/.cache/uv
+            - name: UV_PYTHON_INSTALL_DIR
+              value: /tmp/.local/share/uv/python
+            - name: BUN_INSTALL_CACHE_DIR
+              value: /tmp/.cache/bun
+            - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+              value: "0"
+            - name: GOPATH
+              value: /tmp/go
+            - name: GOCACHE
+              value: /tmp/.cache/go-build
+            - name: GOMODCACHE
+              value: /tmp/go/pkg/mod
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: SANDBOX_RUNTIME
+              value: gvisor
+            - name: SANDBOX_TEMPLATE
+              value: dev-gvisor
+          ports:
+            - name: rest
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 9090
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /v1/health
+              port: rest
+            initialDelaySeconds: 1
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 15
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: rest
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Disk-backed emptyDir preserves zero PVCs while avoiding tmpfs RAM
+        # accounting conflicts with the container memory limit.
+        - name: workspace
+          emptyDir:
+            sizeLimit: 10Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: dev-kata
+spec:
+  # Disable the controller's default Managed NetworkPolicy so it does not union
+  # an additive egress rule (which permits 100.64.0.0/10 and all ports) on top
+  # of our strict CiliumNetworkPolicy (`sandbox-isolation`).
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      runtimeClassName: kata
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: ghcr.io/wcygan/anton/dev-sandbox:latest@sha256:1ace01b7cfa87f3ad52cd06f02dc216d588f03776794a468fd1500c65042b948
+          imagePullPolicy: IfNotPresent
+          args:
+            - --root-dir=/workspace
+            - --rest-port=8080
+            - --grpc-port=9090
+          env:
+            - name: HOME
+              value: /workspace
+            - name: TMPDIR
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
+            - name: UV_CACHE_DIR
+              value: /tmp/.cache/uv
+            - name: UV_PYTHON_INSTALL_DIR
+              value: /tmp/.local/share/uv/python
+            - name: BUN_INSTALL_CACHE_DIR
+              value: /tmp/.cache/bun
+            - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+              value: "0"
+            - name: GOPATH
+              value: /tmp/go
+            - name: GOCACHE
+              value: /tmp/.cache/go-build
+            - name: GOMODCACHE
+              value: /tmp/go/pkg/mod
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: SANDBOX_RUNTIME
+              value: kata
+            - name: SANDBOX_TEMPLATE
+              value: dev-kata
+          ports:
+            - name: rest
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 9090
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /v1/health
+              port: rest
+            initialDelaySeconds: 1
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 15
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: rest
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "4"
+              memory: 12Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Disk-backed emptyDir preserves zero PVCs while avoiding tmpfs RAM
+        # accounting conflicts with the container memory limit.
+        - name: workspace
+          emptyDir:
+            sizeLimit: 10Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
   name: coding-gvisor
 spec:
   # Disable the controller's default Managed NetworkPolicy so it does not union
@@ -77,14 +309,13 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        # Disk-backed emptyDir fixes the 4Gi RAM-emptyDir vs 4Gi memory limit OOM trap.
         - name: workspace
           emptyDir:
-            medium: Memory
             sizeLimit: 4Gi
         - name: tmp
           emptyDir:
-            medium: Memory
-            sizeLimit: 512Mi
+            sizeLimit: 1Gi
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -164,11 +395,10 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        # Disk-backed emptyDir fixes the 4Gi RAM-emptyDir vs 4Gi memory limit OOM trap.
         - name: workspace
           emptyDir:
-            medium: Memory
             sizeLimit: 4Gi
         - name: tmp
           emptyDir:
-            medium: Memory
-            sizeLimit: 512Mi
+            sizeLimit: 1Gi
