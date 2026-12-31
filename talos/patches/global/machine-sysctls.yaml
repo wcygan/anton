@@ -1,25 +1,31 @@
-machine:
-  sysctls:
-    fs.inotify.max_user_watches: "1048576"     # Watchdog
-    fs.inotify.max_user_instances: "8192"      # Watchdog
-    net.core.rmem_max: "7500000"               # Cloudflared | QUIC
-    net.core.wmem_max: "7500000"               # Cloudflared | QUIC
-    net.ipv4.neigh.default.gc_thresh1: "4096"  # Prevent ARP cache overflows
-    net.ipv4.neigh.default.gc_thresh2: "8192"  # Prevent ARP cache overflows
-    net.ipv4.neigh.default.gc_thresh3: "16384" # Prevent ARP cache overflows
-    user.max_user_namespaces: "11255"          # User Namespaces
-    kernel.panic: "10"                         # Auto-reboot 10s after panic; leaves a boot marker. Plan 0007
-    kernel.panic_on_oops: "1"                  # Promote BUG()s to panics. Plan 0007
-    kernel.printk_devkmsg: "on"                # Remove ratelimit on /dev/kmsg writes — paired with the UDP KmsgLogConfig target so a final-flush from any userspace caller (machined, kubelet) is not dropped by the ratelimiter on its way to the kernel ring buffer. Plan 0009
-    kernel.panic_on_unrecovered_nmi: "1"       # Convert MCE-class hardware NMIs into kernel panics with traceback. Plan 0013 — paired with the UDP KmsgLogConfig so the panic dmesg flushes before reset. Captures the silent-failure surface Vmin shift produces below kernel-logging horizon.
-    kernel.panic_on_io_nmi: "1"                # Same rationale as panic_on_unrecovered_nmi — additional NMI-source class. Plan 0013.
-    kernel.unknown_nmi_panic: "1"              # Same rationale — unknown NMI sources. Plan 0013.
-    # NOTE: kernel.hardlockup_panic and kernel.softlockup_panic cannot be set on
-    # Talos — its Linux 6.18.18 kernel is built without CONFIG_HARDLOCKUP_DETECTOR /
-    # CONFIG_SOFTLOCKUP_DETECTOR, so /proc/sys/kernel/{hardlockup,softlockup,
-    # watchdog,nmi_watchdog,watchdog_thresh} do not exist. Talos silently accepts
-    # the config but the writes are no-ops. Discovered 2026-04-20 during plan 0007
-    # Phase 2 verification. Do not re-add without a Talos kernel rebuild with those
-    # CONFIGs enabled. The panic_on_*_nmi sysctls above are NOT in this category —
-    # they DO exist on Talos's kernel (verified 2026-05-06 plan-0013 iter #5) and
-    # are writable; they handle hardware-NMI escalation, not software lockup.
+---
+apiVersion: v1alpha1
+kind: SysctlConfig
+params:
+  fs.inotify.max_user_watches: "1048576"     # Watchdog
+  fs.inotify.max_user_instances: "8192"      # Watchdog
+  net.core.rmem_max: "7500000"               # QUIC / UDP receive buffer ceiling
+  net.core.wmem_max: "7500000"               # QUIC / UDP send buffer ceiling
+  net.ipv4.neigh.default.gc_thresh1: "4096"  # Prevent ARP cache overflows
+  net.ipv4.neigh.default.gc_thresh2: "8192"  # Prevent ARP cache overflows
+  net.ipv4.neigh.default.gc_thresh3: "16384" # Prevent ARP cache overflows
+  net.ipv4.tcp_slow_start_after_idle: "0"    # Preserve TCP congestion window after idle
+  user.max_user_namespaces: "11255"          # User Namespaces
+  kernel.panic: "10"                         # Auto-reboot 10s after panic; leaves a boot marker. Plan 0007
+  kernel.panic_on_oops: "1"                  # Promote BUG()s to panics. Plan 0007
+  kernel.panic_on_unrecovered_nmi: "1"       # Convert MCE-class hardware NMIs into kernel panics with traceback. Plan 0013 — paired with the UDP KmsgLogConfig so the panic dmesg flushes before reset. Captures the silent-failure surface Vmin shift produces below kernel-logging horizon.
+  kernel.panic_on_io_nmi: "1"                # Same rationale as panic_on_unrecovered_nmi — additional NMI-source class. Plan 0013.
+  kernel.unknown_nmi_panic: "1"              # Same rationale — unknown NMI sources. Plan 0013.
+  # NOTE: kernel.printk_devkmsg is intentionally omitted — Talos already sets
+  # printk.devkmsg=on on the kernel cmdline, and writing "on" to
+  # /proc/sys/kernel/printk_devkmsg fails with EINVAL every 60s (dmesg spam).
+  #
+  # NOTE: kernel.hardlockup_panic and kernel.softlockup_panic cannot be set on
+  # Talos — its Linux 6.18.18 kernel is built without CONFIG_HARDLOCKUP_DETECTOR /
+  # CONFIG_SOFTLOCKUP_DETECTOR, so /proc/sys/kernel/{hardlockup,softlockup,
+  # watchdog,nmi_watchdog,watchdog_thresh} do not exist. Talos silently accepts
+  # the config but the writes are no-ops. Discovered 2026-04-20 during plan 0007
+  # Phase 2 verification. Do not re-add without a Talos kernel rebuild with those
+  # CONFIGs enabled. The panic_on_*_nmi sysctls above are NOT in this category —
+  # they DO exist on Talos's kernel (verified 2026-05-06 plan-0013 iter #5) and
+  # are writable; they handle hardware-NMI escalation, not software lockup.

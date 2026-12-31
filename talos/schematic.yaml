@@ -1,0 +1,12 @@
+---
+# Talos Image Factory schematic for Anton (Minisforum MS-01 nodes).
+# Query the deterministic schematic ID via:
+#   curl -sS -X POST --data-binary @talos/schematic.yaml https://factory.talos.dev/schematics
+#
+# Active extensions only (retired extensions dropped: siderolabs/i915,
+# siderolabs/iscsi-tools, siderolabs/util-linux-tools).
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/intel-ucode
+      - siderolabs/tailscale

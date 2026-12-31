@@ -1,5 +1,5 @@
-machine:
-  kernel:
-    modules:
-      # Exposes the MS-01 fan sensors; this ISA driver is not autoloaded.
-      - name: nct6775
+---
+# Exposes the MS-01 fan sensors; this ISA driver is not autoloaded.
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: nct6775

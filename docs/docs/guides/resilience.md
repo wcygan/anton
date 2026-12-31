@@ -1,0 +1,159 @@
+---
+title: Off-cluster resilience
+sidebar_position: 3
+---
+
+# Off-cluster resilience
+
+Under the minimal platform baseline ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton runs no in-cluster monitoring, alerting, or persistent storage stack. Two lightweight off-cluster controls cover the gaps that an in-cluster stack cannot safely cover on its own: an external dead-man's switch for outage detection and age-encrypted etcd snapshots backed up off-cluster.
+
+```mermaid
+flowchart LR
+  Cluster["Anton cluster"]:::control -->|outbound heartbeat| Deadman["External check"]:::flow
+  Deadman -->|missed ping alert| Operator["Operator"]:::processing
+  ControlPlane["Talos etcd"]:::storage -->|age-encrypted snapshot| Local[(".private/etcd")]:::storage
+  Local -->|S3 upload| R2[("Cloudflare R2")]:::storage
+```
+
+## External dead-man's switch
+
+An in-cluster alerting stack cannot notify you when the whole cluster loses power, loses WAN connectivity, or stalls its API server. A dead-man's switch inverts the model: a single tiny `CronJob` sends a periodic outbound HTTP ping, and an external service alerts if pings stop arriving within the grace window.
+
+### Provider choices
+
+- **Healthchecks.io (recommended default):** Free tier includes up to 20 checks, configurable schedule and grace windows, and notifications via email, Pushover, webhooks, or external `ntfy`. No public inbound endpoint on the cluster is required.
+- **Cloudflare Health Checks (optional complement):** Useful if you also want external synthetic HTTP checks against a specific route published through Cloudflare Tunnel on the primary domain, rather than an outbound cluster heartbeat.
+
+### Activation steps
+
+1. Create a check in Healthchecks.io (for example, a 5-minute period with a 10-minute grace window) and configure your notification channel.
+2. Store the check's ping URL in 1Password (for example, an item named `heartbeat` with a `PING_URL` field). Never commit a literal ping URL or check UUID to Git.
+3. Scaffold a minimal Flux app using `add-flux-app` containing an `ExternalSecret` (backed by `ClusterSecretStore` `onepassword-connect`) and a hardened one-container `CronJob`:
+
+```yaml
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: heartbeat-ping
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: heartbeat-ping-secret
+  data:
+    - secretKey: PING_URL
+      remoteRef:
+        key: heartbeat
+        property: PING_URL
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cluster-heartbeat
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 30
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: ping
+              image: curlimages/curl:8.12.1
+              args:
+                - -fsS
+                - --max-time
+                - "10"
+                - --retry
+                - "2"
+                - $(PING_URL)
+              envFrom:
+                - secretRef:
+                    name: heartbeat-ping-secret
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+```
+
+### Verification
+
+1. After Deploy Gate promotion, confirm the `ExternalSecret` is `SecretSynced` and a Job completes cleanly:
+
+   ```sh
+   mise exec -- kubectl -n <namespace> get externalsecret,cronjob,jobs
+   ```
+
+2. Confirm the check transitions to **Up** in Healthchecks.io.
+3. Prove the alert path works before trusting it: with operator approval, temporarily suspend the `CronJob` longer than the grace window, confirm the down notification arrives, then resume the `CronJob` and confirm the recovery notification.
+
+## Off-cluster encrypted etcd snapshots
+
+Because Anton's minimal baseline holds zero persistent volume claims, Git plus SOPS (`age.key`) plus 1Password can rebuild the cluster from scratch. Periodic off-cluster etcd snapshots complement that rebuild path by preserving live cluster state (Kubernetes PKI, Tailscale operator state, Secret/ConfigMap generations, and Flux inventory) for rapid disaster recovery without a full bootstrap.
+
+### Capture an age-encrypted local snapshot
+
+Run the repository task from an operator workstation with Tailscale connectivity and `talosconfig.admin` present (generated by `mise exec -- task talos:generate-config`):
+
+```sh
+mise exec -- task talos:etcd-snapshot
+```
+
+The task resolves the first reachable control-plane endpoint through `scripts/cluster-targets.py`, streams a `0600` point-in-time snapshot into the gitignored `.private/etcd/` directory (`etcd-<timestamp>.snapshot`), encrypts it at rest with the public `age` recipient from `.sops.yaml` (`etcd-<timestamp>.snapshot.age`), and removes the plaintext file. Pass `OUT=<path>` to override the destination path.
+
+Never commit etcd snapshots to Git, and never upload an unencrypted snapshot to third-party object storage. Even with Kubernetes Secretbox encryption enabled on etcd, treat every raw snapshot as secret-bearing material.
+
+### Upload to Cloudflare R2 (free tier)
+
+Cloudflare R2's free tier provides 10 GB of storage with zero egress fees, which comfortably holds months of compressed, age-encrypted etcd snapshots.
+
+1. Create a private R2 bucket (for example, `anton-etcd-snapshots`) with a 30-day object lifecycle expiration rule.
+2. Create an R2 API token scoped to **Object Read & Write** on that bucket only, and store the endpoint, access key ID, and secret access key in 1Password.
+3. Configure a local `rclone` remote (for example, `r2`) using the R2 S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`) and upload only encrypted artifacts:
+
+   ```sh
+   rclone copy .private/etcd/ r2:anton-etcd-snapshots/ \
+     --include '*.snapshot.age' --no-traverse
+   ```
+
+Keep scheduled snapshot capture on a trusted off-cluster host or operator workstation (which already holds `talosconfig` access) rather than granting an in-cluster pod Talos API privileges. If snapshot automation is ever moved in-cluster, evaluate the required Talos API role through `cluster-intake` first.
+
+### Restore verification checklist
+
+Untested backups are folklore. Verify snapshot integrity periodically (and before any major Talos or Kubernetes upgrade):
+
+1. **Fetch the newest encrypted object** from R2 into a temporary local directory outside the repository.
+2. **Decrypt with `age.key`** and confirm the snapshot is a valid, non-corrupt etcd BoltDB file:
+
+   ```sh
+   tmp_dir="$(mktemp -d)"
+   age -d -i age.key -o "${tmp_dir}/etcd.snapshot" path/to/etcd-<timestamp>.snapshot.age
+   etcdutl snapshot status "${tmp_dir}/etcd.snapshot" --write-out=table
+   rm -rf "${tmp_dir}"
+   ```
+
+   If `etcdutl` is not installed locally, confirm `age -d` exits `0` with a non-zero output size matching the expected etcd DB size from `mise exec -- talosctl etcd status`, then remove `${tmp_dir}` immediately.
+3. **Confirm independent bootstrap inputs exist off-cluster:** verify you can access `age.key`, `talos/talsecret.sops.yaml`, and the 1Password service-account token even if the cluster is completely down.
+4. **Keep recovery commands gated:** never run `talosctl bootstrap --recover-from=<snapshot>` while the cluster retains healthy etcd quorum. Reserve snapshot recovery for genuine quorum loss under explicit operator approval and the [Talos disaster-recovery procedure](https://www.talos.dev/latest/advanced/disaster-recovery/).

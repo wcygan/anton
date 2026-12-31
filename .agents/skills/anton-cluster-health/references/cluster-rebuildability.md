@@ -9,12 +9,12 @@ The scope follows [ADR 0001](../../../../docs/docs/decisions/0001-cluster-reset-
 Every stage must name its source owner, independent origin, required artifact, and read-only readiness proof:
 
 1. **Talos bootstrap (`talos/`)** — `talos/talconfig.yaml`, `talos/talenv.yaml`, `talos/talsecret.sops.yaml`, and `talos/patches/` rendered via `mise exec -- task talos:generate-config` (`scripts/talos-genconfig.py`). External prerequisites: operator-held `age.key`, hardware/network access, and Tailscale auth for off-LAN access.
-2. **Bootstrap CNI and core services (`bootstrap/helmfile.d/`)** — Cilium (exclusive CNI, `/etc/cni/net.d/05-cilium.conflist`), CoreDNS, Spegel, `bootstrap/sops-age.sops.yaml`, and Flux Operator / FluxInstance. External prerequisites: public OCI registries and GitHub deploy key.
+2. **Bootstrap CNI and core services (`bootstrap/helmfile.d/`)** — Cilium (exclusive CNI, `/etc/cni/net.d/05-cilium.conflist`), CoreDNS, `bootstrap/sops-age.sops.yaml`, and Flux Operator / FluxInstance. External prerequisites: public OCI registries and GitHub deploy key.
 3. **Flux GitOps and secrets (`flux-system`, `external-secrets`)** — `flux-system` synced from the `deploy` branch (Deploy Gate), SOPS decryption via `sops-age`, `cluster-secrets` postBuild substitution, External Secrets Operator, and `ClusterSecretStore` `onepassword-connect` (1Password SDK, vault `anton`). External prerequisites: valid 1Password service-account token and daily API quota.
 4. **Platform networking and remote access (`cert-manager`, `network`, `tailscale`)** — `cert-manager` ClusterIssuers and `${SECRET_DOMAIN}` wildcard cert, `envoy-gateway` (`envoy-internal` and `envoy-external` scoped to `${SECRET_DOMAIN}`), `cloudflare-dns` (DNSEndpoint CRD-only), `cloudflare-tunnel` (HTTP/2 over TCP/7844, SOPS token), `k8s-gateway`, and Tailscale Operator (`kube-system/tailnet-rbac` + API proxy). External prerequisites: Cloudflare API/tunnel tokens, Let's Encrypt issuance, and Tailscale OAuth credentials.
 5. **Companion private repository (`flux-system/auxiliary`)** — `ExternalSecret/auxiliary-git-auth` (read-only PAT from 1Password `auxiliary-git`), `GitRepository/auxiliary`, and `Kustomization/auxiliary-root`.
 
-Because ADR 0046 retired Harbor, Longhorn, SeaweedFS, Multus, and `storage-vxlan`, there is no private-registry cold-start cycle and no persistent volume data to restore. All images pull from public registries (cached peer-to-peer by Spegel once running).
+Because ADR 0046 retired Harbor, Longhorn, SeaweedFS, Multus, and `storage-vxlan` (and ADR 0048 retired Spegel), there is no private-registry cold-start cycle and no persistent volume data to restore. All images pull directly from public OCI registries.
 
 ## Two-hour tabletop
 

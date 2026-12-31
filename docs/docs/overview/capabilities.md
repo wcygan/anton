@@ -32,15 +32,14 @@ Operators reach the Kubernetes API and each node's Talos API through Tailscale. 
 
 | Capability | Provider and role |
 | --- | --- |
-| Peer image cache | **Spegel** — shares already-pulled OCI layers between nodes' local containerd stores. |
 | Resource metrics | **metrics-server** — live pod and node CPU/memory readings for `kubectl top` and autoscaling. |
 | Configuration reloads | **Reloader** — restarts annotated workloads when a declared Secret or ConfigMap changes. |
-| Inter-node fabric | **10 Gbit SFP+ full-mesh links** — direct `/31` links preserved between nodes at the Talos host layer. |
+| Inter-node fabric | **10 Gbit SFP+ full-mesh links** — direct `/31` MTU-9000 links preserved between nodes at the Talos host layer as idle cold reserve. |
 
 </div>
 
 ## Retired stacks
 
-In December 2026 ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton moved stateless public websites to Cloudflare Workers Static Assets and retired its in-cluster storage, database, registry, secondary CNI, admission policy, and observability stacks (Longhorn, SeaweedFS, Harbor, CloudNativePG, Dragonfly, `kube-prometheus-stack`, Loki, OpenTelemetry Collector, ClickStack, ntfy, Kyverno, Multus, Whereabouts, `storage-vxlan`, `snapshot-controller`, `pod-gc`, `priority-classes`, `playground`, and Flux Image Automation).
+In December 2026 ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)), Anton moved stateless public websites to Cloudflare Workers Static Assets and retired its in-cluster storage, database, registry, secondary CNI, admission policy, and observability stacks (Longhorn, SeaweedFS, Harbor, CloudNativePG, Dragonfly, `kube-prometheus-stack`, Loki, OpenTelemetry Collector, ClickStack, ntfy, Kyverno, Multus, Whereabouts, `storage-vxlan`, `snapshot-controller`, `pod-gc`, `priority-classes`, `playground`, and Flux Image Automation). `spegel` was subsequently retired from the minimal baseline in [ADR 0048](../decisions/0048-retire-spegel-on-minimal-baseline.md).
 
 See [Minimal cluster baseline reset](../records/minimal-baseline-reset.md) and [Investigations and lessons](../records/index.md) for historical records. Re-adopting any retired component requires a new architectural decision.

@@ -114,6 +114,36 @@ class TalosGenConfigTests(unittest.TestCase):
         self.assertGreaterEqual(len(global_paths), 7)
         self.assertEqual(len(cp_paths), 1)
 
+    def test_committed_schematic_and_v1alpha1_patches_match_wave4_invariants(self) -> None:
+        schematic_docs = yaml_to_docs((REPO / "talos" / "schematic.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(len(schematic_docs), 1)
+        exts = schematic_docs[0]["customization"]["systemExtensions"]["officialExtensions"]
+        self.assertEqual(exts, ["siderolabs/intel-ucode", "siderolabs/tailscale"])
+
+        sysctls = yaml_to_docs((REPO / "talos" / "patches" / "global" / "machine-sysctls.yaml").read_text(encoding="utf-8"))[0]
+        self.assertEqual(sysctls.get("apiVersion"), "v1alpha1")
+        self.assertEqual(sysctls.get("kind"), "SysctlConfig")
+        self.assertNotIn("kernel.printk_devkmsg", sysctls["params"])
+        self.assertEqual(sysctls["params"].get("net.ipv4.tcp_slow_start_after_idle"), "0")
+
+        kernel = yaml_to_docs((REPO / "talos" / "patches" / "global" / "machine-kernel.yaml").read_text(encoding="utf-8"))[0]
+        self.assertEqual(kernel.get("apiVersion"), "v1alpha1")
+        self.assertEqual(kernel.get("kind"), "KernelModuleConfig")
+        self.assertEqual(kernel.get("name"), "nct6775")
+
+        time_sync = yaml_to_docs((REPO / "talos" / "patches" / "global" / "machine-time.yaml").read_text(encoding="utf-8"))[0]
+        self.assertEqual(time_sync.get("apiVersion"), "v1alpha1")
+        self.assertEqual(time_sync.get("kind"), "TimeSyncConfig")
+        self.assertTrue(time_sync.get("enabled"))
+        self.assertGreaterEqual(len(time_sync["ntp"]["servers"]), 1)
+
+        cri = yaml_to_docs((REPO / "talos" / "patches" / "global" / "machine-files.yaml").read_text(encoding="utf-8"))[0]
+        self.assertEqual(cri.get("apiVersion"), "v1alpha1")
+        self.assertEqual(cri.get("kind"), "CRICustomizationConfig")
+        self.assertEqual(cri.get("name"), "containerd-devices")
+        self.assertNotIn("discard_unpacked_layers", cri["content"])
+        self.assertIn("device_ownership_from_security_context = true", cri["content"])
+
     def test_discover_node_patches_combines_explicit_and_host_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             talos_dir = Path(tmp)

@@ -91,7 +91,7 @@ class BootstrapParityContractTests(unittest.TestCase):
     def test_committed_repository_passes(self) -> None:
         errors, checked = MOD.validate(REPO)
         self.assertEqual(errors, [], "\n".join(errors))
-        self.assertEqual(checked, 6)
+        self.assertEqual(checked, 5)
 
     def test_matching_fixture_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

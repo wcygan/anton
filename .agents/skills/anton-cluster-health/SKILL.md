@@ -26,7 +26,7 @@ Stop when: the first red layer is explained or every layer is green enough for t
 
 ## Baseline Shape
 
-Under ADR 0046, Anton runs a minimal 3-node Talos control-plane baseline (10 namespaces, 0 PVCs): Cilium exclusive CNI, CoreDNS, Spegel, Reloader, metrics-server, idle-mitigations, Flux (`deploy` branch plus `flux-system/auxiliary`), cert-manager, External Secrets Operator (`onepassword-connect` 1Password SDK), Envoy Gateway (`envoy-internal` and `envoy-external`, scoped to `${SECRET_DOMAIN}`), Cloudflare Tunnel + ExternalDNS (DNSEndpoint CRD-only), `k8s-gateway`, and Tailscale Operator.
+Under ADR 0046 (with Spegel retired under ADR 0048), Anton runs a minimal 3-node Talos control-plane baseline (10 namespaces, 0 PVCs): Cilium exclusive CNI, CoreDNS, Reloader, metrics-server, idle-mitigations, Flux (`deploy` branch plus `flux-system/auxiliary`), cert-manager, External Secrets Operator (`onepassword-connect` 1Password SDK), Envoy Gateway (`envoy-internal` and `envoy-external`, scoped to `${SECRET_DOMAIN}`), Cloudflare Tunnel + ExternalDNS (DNSEndpoint CRD-only), `k8s-gateway`, and Tailscale Operator.
 
 ## Read-Only Checks
 

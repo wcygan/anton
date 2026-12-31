@@ -88,3 +88,5 @@ flowchart LR
 | 0044 | [Use stock shared S3 with planned downtime](0044-use-stock-shared-s3-with-planned-downtime.md) | Accepted | 2026-10-20 |
 | 0045 | [Deploy only commits that pass the deploy gate](0045-deploy-only-validated-commits.md) | Accepted | 2026-10-23 |
 | 0046 | [Reset Anton to a minimal cluster baseline](0046-reset-to-minimal-cluster-baseline.md) | Accepted | 2026-12-29 |
+| 0047 | [Defer tuppr for GitOps-driven Talos and Kubernetes upgrades](0047-defer-tuppr-gitops-os-upgrades.md) | Deferred | 2026-12-31 |
+| 0048 | [Retire Spegel on the minimal cluster baseline](0048-retire-spegel-on-minimal-baseline.md) | Accepted | 2026-12-31 |

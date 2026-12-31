@@ -12,7 +12,7 @@ Stop when: the bootstrap path still installs CNI, DNS, cert-manager, Flux operat
 ## Contents
 
 - `helmfile.d/00-crds.yaml`: pre-installs CRDs needed by early charts.
-- `helmfile.d/01-apps.yaml`: installs cilium, coredns, spegel, cert-manager, flux-operator, and flux-instance.
+- `helmfile.d/01-apps.yaml`: installs cilium, coredns, cert-manager, flux-operator, and flux-instance.
 - `helmfile.d/templates/values.yaml.gotmpl`: reads `.spec.values` from committed HelmReleases.
 - `sops-age.sops.yaml`: loads the age key into `flux-system` for first sync.
 

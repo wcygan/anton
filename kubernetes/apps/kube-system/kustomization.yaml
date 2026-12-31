@@ -13,5 +13,4 @@ resources:
   - ./idle-mitigations/ks.yaml
   - ./metrics-server/ks.yaml
   - ./reloader/ks.yaml
-  - ./spegel/ks.yaml
   - ./tailnet-rbac/ks.yaml

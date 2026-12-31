@@ -54,12 +54,13 @@ Then use the guide for that layer:
 | Commit not yet promoted to `deploy` | [Deploying changes](deploys.md) |
 | Off-LAN kubectl or talosctl failure | [Remote access](remote-access.md) |
 | Route, DNS, certificate, or ExternalSecret failure | [Secrets and exposure](secrets-and-exposure.md) |
+| External outage alerts or encrypted etcd backups | [Off-cluster resilience](resilience.md) |
 
 ## Rebuild readiness
 
 Rebuilding Anton from scratch requires both committed repository sources (`talos/`, `bootstrap/helmfile.d/`, and `kubernetes/apps/`) and external operator-held inputs (Talos secrets, the SOPS age identity, 1Password credentials, and upstream OCI charts and images). Git alone cannot prove external availability, and a committed-source audit is not a restore test.
 
-The current baseline has no in-cluster storage, registry, or persistent workloads, so rebuilding from scratch requires only the committed repository, the encrypted SOPS inputs, `age.key`, and the 1Password service-account token ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)).
+The current baseline has no in-cluster storage, registry, or persistent workloads, so rebuilding from scratch requires only the committed repository, the encrypted SOPS inputs, `age.key`, and the 1Password service-account token ([ADR 0046](../decisions/0046-reset-to-minimal-cluster-baseline.md)). For external dead-man's switch alerts and off-cluster age-encrypted etcd snapshots, see [Off-cluster resilience](resilience.md).
 
 ## Changing anything
 

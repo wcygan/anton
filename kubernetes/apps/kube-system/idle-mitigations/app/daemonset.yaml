@@ -33,8 +33,7 @@ spec:
       containers:
         - name: pm-qos
           # busybox is sufficient: needs only `sh`, `echo`, FD-redirection, and
-          # `printf` — all in busybox-1.x. Using the registry.k8s.io mirror so
-          # spegel can serve it cluster-locally.
+          # `printf` — all in busybox-1.x.
           # renovate: datasource=docker depName=busybox
           image: busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           imagePullPolicy: IfNotPresent

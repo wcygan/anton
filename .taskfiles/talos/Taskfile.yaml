@@ -82,6 +82,92 @@ tasks:
       - test -f {{.SOPS_AGE_KEY_FILE}}
       - which uv talosctl sops yq
 
+  etcd-snapshot:
+    desc: Stream a local etcd snapshot from the first reachable control-plane node and age-encrypt it into .private/etcd/
+    dir: '{{.ROOT_DIR}}'
+    env:
+      SNAPSHOT_ENCRYPT: '{{.ENCRYPT}}'
+      SNAPSHOT_OUT: '{{.OUT}}'
+    vars:
+      ENCRYPT: '{{.ENCRYPT | default "true"}}'
+      OUT: '{{.OUT | default ""}}'
+    cmd: |
+      set -euo pipefail
+      umask 077
+
+      mapping="$(python3 "{{.SCRIPTS_DIR}}/cluster-targets.py" resolve --format mapping --show-addresses)"
+      cp_hosts="$(yq -r '.nodes[] | select(.controlPlane == true) | .hostname' "{{.TALOS_DIR}}/talconfig.yaml")"
+
+      endpoint=""
+      node_name=""
+      for entry in $(printf '%s' "$mapping" | tr ',' ' '); do
+        name="${entry%%=*}"
+        ip="${entry#*=}"
+        if ! grep -qx "$name" <<< "$cp_hosts"; then
+          continue
+        fi
+        if talosctl --talosconfig "{{.TALOSCONFIG_ADMIN}}" --endpoints "$ip" --nodes "$ip" version >/dev/null 2>&1; then
+          endpoint="$ip"
+          node_name="$name"
+          break
+        fi
+      done
+
+      if [ -z "$endpoint" ]; then
+        echo "ERROR: no reachable control-plane Talos endpoint found via cluster-targets.py" >&2
+        exit 1
+      fi
+
+      mkdir -p "{{.PRIVATE_DIR}}/etcd"
+      if [ -n "$SNAPSHOT_OUT" ]; then
+        snapshot_path="$SNAPSHOT_OUT"
+        mkdir -p "$(dirname "$snapshot_path")"
+      else
+        ts="$(date -u +%Y%m%dT%H%M%SZ)"
+        snapshot_path="{{.PRIVATE_DIR}}/etcd/etcd-${ts}.snapshot"
+      fi
+
+      echo "Taking etcd snapshot from control-plane node ${node_name}..."
+      talosctl --talosconfig "{{.TALOSCONFIG_ADMIN}}" \
+        --endpoints "$endpoint" \
+        --nodes "$endpoint" \
+        etcd snapshot "$snapshot_path"
+
+      if [ ! -s "$snapshot_path" ]; then
+        rm -f "$snapshot_path"
+        echo "ERROR: etcd snapshot file is missing or empty" >&2
+        exit 1
+      fi
+
+      if [ "$SNAPSHOT_ENCRYPT" = "true" ] && command -v age >/dev/null 2>&1; then
+        recipient="$(yq -e '.creation_rules[0].age' "{{.ROOT_DIR}}/.sops.yaml")"
+        case "$recipient" in
+          age1*) ;;
+          *)
+            echo "ERROR: .sops.yaml did not yield a valid public age recipient; leaving 0600 plaintext at ${snapshot_path}" >&2
+            exit 1
+            ;;
+        esac
+        encrypted_path="${snapshot_path}.age"
+        if age -r "$recipient" -o "$encrypted_path" "$snapshot_path" && [ -s "$encrypted_path" ]; then
+          rm -f "$snapshot_path"
+          echo "Wrote age-encrypted etcd snapshot: ${encrypted_path} ($(wc -c < "$encrypted_path" | tr -d ' ') bytes)"
+        else
+          rm -f "$encrypted_path"
+          echo "ERROR: age encryption failed; 0600 plaintext snapshot retained at ${snapshot_path}" >&2
+          exit 1
+        fi
+      else
+        echo "WARN: age encryption skipped (ENCRYPT=${SNAPSHOT_ENCRYPT}); wrote 0600 plaintext snapshot: ${snapshot_path}" >&2
+      fi
+    preconditions:
+      - test -f {{.SCRIPTS_DIR}}/cluster-targets.json
+      - test -f {{.SCRIPTS_DIR}}/cluster-targets.py
+      - test -f {{.TALOS_DIR}}/talconfig.yaml
+      - test -f {{.ROOT_DIR}}/.sops.yaml
+      - test -f {{.TALOSCONFIG_ADMIN}}
+      - which python3 talosctl yq
+
   apply-node:
     desc: Apply Talos config to a node [IP=required]
     dir: '{{.TALOS_DIR}}'

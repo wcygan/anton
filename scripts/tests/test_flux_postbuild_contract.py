@@ -82,7 +82,7 @@ resources: []
 
     def test_discovers_every_current_postbuild_application_root(self) -> None:
         roots = MODULE.discover_postbuild_roots()
-        self.assertEqual(len(MODULE.discover_application_roots()), 18)
+        self.assertEqual(len(MODULE.discover_application_roots()), 17)
         self.assertEqual(
             [path.relative_to(REPO).as_posix() for path in roots],
             [
@@ -96,7 +96,6 @@ resources: []
                 "kubernetes/apps/kube-system/coredns/app",
                 "kubernetes/apps/kube-system/metrics-server/app",
                 "kubernetes/apps/kube-system/reloader/app",
-                "kubernetes/apps/kube-system/spegel/app",
                 "kubernetes/apps/network/cloudflare-dns/app",
                 "kubernetes/apps/network/cloudflare-tunnel/app",
                 "kubernetes/apps/network/envoy-gateway/app",

@@ -18,7 +18,7 @@ How to turn a classified PR list into an actionable, batched merge plan. Invoked
 
 - One PR at a time
 - After each merge: watch Deploy Gate promotion and Flux reconcile, confirm the target HelmRelease goes `Ready=True`, glance at the component's pods for `CrashLoopBackOff`
-- Typical examples: external-dns, app-template, envoy-gateway minor, Spegel, flux-operator group, cert-manager, external-secrets, Cilium minor
+- Typical examples: external-dns, app-template, envoy-gateway minor, flux-operator group, cert-manager, external-secrets, Cilium minor
 
 **CRD upgrade warning.** Flux does **not** auto-upgrade CRDs for every HelmRelease pattern, and CRD schema changes can break admission or reconciliation. If a minor bump is on a chart that owns CRDs — envoy-gateway, cert-manager, external-secrets — flag it in the report so the user can check CRD upgrade notes before merging. Renovate does not check this.
 
