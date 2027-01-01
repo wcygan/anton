@@ -1,0 +1,14 @@
+---
+# Helmfile resolves chart and version relative to the stage file. Values
+# templates resolve readFile relative to their own directory.
+templates:
+  flux:
+    chart: >-
+      {{- $hr := fromYaml (readFile (printf "../../kubernetes/apps/%s/%s/app/helmrelease.yaml" .Release.Namespace .Release.Name)) -}}
+      {{- if ne $hr.spec.chart.kind "OCIRepository" }}{{ fail "bootstrap requires an inline OCIRepository" }}{{ end -}}
+      {{ $hr.spec.chart.spec.url | required "missing bootstrap chart URL" }}
+    version: >-
+      {{- $hr := fromYaml (readFile (printf "../../kubernetes/apps/%s/%s/app/helmrelease.yaml" .Release.Namespace .Release.Name)) -}}
+      {{ $hr.spec.chart.spec.ref.tag | required "missing bootstrap chart tag" }}
+    values:
+      - ./values.yaml.gotmpl

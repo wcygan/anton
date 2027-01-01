@@ -3,23 +3,24 @@ set -Eeuo pipefail
 
 source "$(dirname "${0}")/lib/common.sh"
 
-export LOG_LEVEL="debug"
-export ROOT_DIR="$(git rev-parse --show-toplevel)"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+HELMFILES="${ROOT_DIR}/bootstrap/helmfile.d"
+SECRETS=(
+    "${ROOT_DIR}/bootstrap/sops-age.sops.yaml"
+    "${ROOT_DIR}/kubernetes/components/sops/cluster-secrets.sops.yaml"
+)
 
-# Talos requires the nodes to be 'Ready=False' before applying resources
+# Before Cilium is installed nodes cannot become Ready. On a retry they
+# can be in any combination of states, so only wait for registration.
 function wait_for_nodes() {
-    log debug "Waiting for nodes to be available"
-
-    # Skip waiting if all nodes are 'Ready=True'
-    if kubectl wait nodes --for=condition=Ready=True --all --timeout=10s &>/dev/null; then
-        log info "Nodes are available and ready, skipping wait for nodes"
-        return
-    fi
-
-    # Wait for all nodes to be 'Ready=False'
-    until kubectl wait nodes --for=condition=Ready=False --all --timeout=10s &>/dev/null; do
-        log info "Nodes are not available, waiting for nodes to be available. Retrying in 10 seconds..."
-        sleep 10
+    local -r deadline=$((SECONDS + 600))
+    local nodes
+    until nodes=$(kubectl get nodes --output=name --request-timeout=10s 2>/dev/null) && [[ -n "$nodes" ]]; do
+        if (( SECONDS >= deadline )); then
+            log error "Timed out waiting for a node to register"
+        fi
+        log info "Waiting for node registration"
+        sleep 5
     done
 }
 
@@ -33,11 +34,14 @@ function apply_namespaces() {
         log error "Directory does not exist" "directory=${apps_dir}"
     fi
 
+    local app namespace existing
     for app in "${apps_dir}"/*/; do
         namespace=$(basename "${app}")
 
-        # Check if the namespace resources are up-to-date
-        if kubectl get namespace "${namespace}" &>/dev/null; then
+        if ! existing=$(kubectl get namespace "${namespace}" --ignore-not-found --output=name); then
+            log error "Failed to check namespace" "resource=${namespace}"
+        fi
+        if [[ -n "$existing" ]]; then
             log info "Namespace resource is up-to-date" "resource=${namespace}"
             continue
         fi
@@ -57,24 +61,9 @@ function apply_namespaces() {
 function apply_sops_secrets() {
     log debug "Applying secrets"
 
-    local -r secrets=(
-        "${ROOT_DIR}/bootstrap/sops-age.sops.yaml"
-        "${ROOT_DIR}/kubernetes/components/sops/cluster-secrets.sops.yaml"
-    )
-
-    for secret in "${secrets[@]}"; do
-        if [ ! -f "${secret}" ]; then
-            log warn "File does not exist" "file=${secret}"
-            continue
-        fi
-
-        # Check if the secret resources are up-to-date
-        if sops exec-file "${secret}" "kubectl --namespace flux-system diff --filename {}" &>/dev/null; then
-            log info "Secret resource is up-to-date" "resource=$(basename "${secret}" ".sops.yaml")"
-            continue
-        fi
-
-        # Apply secret resources
+    local secret
+    for secret in "${SECRETS[@]}"; do
+        # Server-side apply is idempotent. Never print decrypted input or diffs.
         if sops exec-file "${secret}" "kubectl --namespace flux-system apply --server-side --filename {}" &>/dev/null; then
             log info "Secret resource applied successfully" "resource=$(basename "${secret}" ".sops.yaml")"
         else
@@ -83,29 +72,57 @@ function apply_sops_secrets() {
     done
 }
 
-# CRDs to be applied before the helmfile charts are installed
+function require_resources() {
+    local inventory="$1" required
+    shift
+    for required in "$@"; do
+        if ! grep -Fxq "$required" <<< "$inventory"; then
+            log error "Missing bootstrap resource" "resource=$required"
+        fi
+    done
+}
+
+# Buffer the complete stream before applying anything. A later release
+# can fail after Helmfile has already emitted manifests for an earlier one.
+function render_crds() {
+    local crds inventory
+    if ! crds=$(helmfile --file "${HELMFILES}/00-crds.yaml" template --quiet \
+        | yq eval-all --exit-status 'select(.kind == "CustomResourceDefinition")'); then
+        log error "Failed to render bootstrap CRDs"
+    fi
+    inventory=$(yq -N '.metadata.name' <<< "$crds")
+    require_resources "$inventory" \
+        dnsendpoints.externaldns.k8s.io \
+        gateways.gateway.networking.k8s.io gatewayclasses.gateway.networking.k8s.io \
+        httproutes.gateway.networking.k8s.io envoyproxies.gateway.envoyproxy.io \
+        backendtrafficpolicies.gateway.envoyproxy.io clienttrafficpolicies.gateway.envoyproxy.io
+    printf '%s\n' "$crds"
+}
+
+function check_render() {
+    local inventory
+    export KUBECONFIG=/dev/null
+    render_crds >/dev/null
+    if ! inventory=$(helmfile --file "${HELMFILES}/01-apps.yaml" template --quiet \
+        | yq -N '.kind + "/" + .metadata.name'); then
+        log error "Failed to render bootstrap applications"
+    fi
+    require_resources "$inventory" DaemonSet/cilium Deployment/coredns Deployment/cert-manager \
+        Deployment/cert-manager-webhook Deployment/flux-operator FluxInstance/flux
+    log info "Bootstrap CRDs and applications rendered successfully"
+}
+
 function apply_crds() {
-    log debug "Applying CRDs"
-
-    local -r helmfile_file="${ROOT_DIR}/bootstrap/helmfile.d/00-crds.yaml"
-
-    if [[ ! -f "${helmfile_file}" ]]; then
-        log fatal "File does not exist" "file" "${helmfile_file}"
-    fi
-
-    if ! crds=$(helmfile --file "${helmfile_file}" template --quiet \
-        | yq eval-all --exit-status 'select(.kind == "CustomResourceDefinition")') \
-        || [[ -z "${crds}" ]]; then
-        log fatal "Failed to render CRDs from Helmfile" "file" "${helmfile_file}"
-    fi
-
-    if echo "${crds}" | kubectl diff --filename - &>/dev/null; then
+    # Several Gateway API CRDs exceed the client-side apply annotation limit.
+    if kubectl diff --server-side --filename - <<< "$1" &>/dev/null; then
         log info "CRDs are up-to-date"
         return
+    elif [[ $? -ne 1 ]]; then
+        log error "Failed to compare bootstrap CRDs"
     fi
 
-    if ! echo "${crds}" | kubectl apply --server-side --filename - &>/dev/null; then
-        log fatal "Failed to apply crds from Helmfile" "file" "${helmfile_file}"
+    if ! kubectl apply --server-side --filename - <<< "$1" &>/dev/null; then
+        log error "Failed to apply bootstrap CRDs"
     fi
 
     log info "CRDs applied successfully"
@@ -115,31 +132,39 @@ function apply_crds() {
 function sync_helm_releases() {
     log debug "Syncing Helm releases"
 
-    local -r helmfile_file="${ROOT_DIR}/bootstrap/helmfile.d/01-apps.yaml"
-
-    if [[ ! -f "${helmfile_file}" ]]; then
-        log error "File does not exist" "file=${helmfile_file}"
-    fi
-
-    if ! helmfile --file "${helmfile_file}" sync --hide-notes; then
+    if ! helmfile --file "${HELMFILES}/01-apps.yaml" sync --hide-notes; then
         log error "Failed to sync Helm releases"
     fi
 
-    log info "Helm releases synced successfully"
+    log info "Bootstrap Helm releases synced successfully"
 }
 
 function main() {
+    check_cli helm helmfile yq
+    if [[ $# -eq 1 && "$1" == --render-only ]]; then
+        check_render
+        return
+    elif (( $# )); then
+        log error "Usage: bootstrap-apps.sh [--render-only]"
+    fi
     check_env KUBECONFIG TALOSCONFIG
-    check_cli helmfile kubectl kustomize sops yq
+    check_cli kubectl sops
+    local file crds
+    for file in "${SECRETS[@]}" "${HELMFILES}/00-crds.yaml" "${HELMFILES}/01-apps.yaml"; do
+        [[ -s "$file" ]] || log error "Missing required bootstrap input" "file=$file"
+    done
+    for file in "${SECRETS[@]}"; do
+        if ! sops filestatus "$file" | yq -e '.encrypted == true' >/dev/null; then
+            log error "Expected a SOPS-encrypted bootstrap secret" "file=$file"
+        fi
+    done
 
-    # Apply resources and Helm releases
+    crds=$(render_crds)
     wait_for_nodes
     apply_namespaces
     apply_sops_secrets
-    apply_crds
+    apply_crds "$crds"
     sync_helm_releases
-
-    log info "Congrats! The cluster is bootstrapped and Flux is syncing the Git repository"
 }
 
 main "$@"

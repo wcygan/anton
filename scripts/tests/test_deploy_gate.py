@@ -188,6 +188,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("mise exec -- task contracts:validate", commands)
         validate = yq_json("Taskfile.yaml", '.tasks."contracts:validate".cmds')
         self.assertIn({"task": "contracts:fast"}, validate)
+        self.assertIn({"task": "bootstrap:render"}, validate)
+        tools = " ".join(step.get("with", {}).get("install_args", "")
+                         for step in self.jobs["contracts"]["steps"]).split()
+        self.assertIn("aqua:helm/helm", tools)
+        self.assertIn("aqua:helmfile/helmfile", tools)
         self.assertTrue(
             any(
                 "scripts/run-tests.py" in str(command) or "unittest discover" in str(command)

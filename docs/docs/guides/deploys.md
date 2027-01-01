@@ -19,7 +19,7 @@ flowchart TB
 ## How a commit reaches the cluster
 
 1. A commit lands on `main`: a direct push, a merged pull request, or a Renovate automerge.
-2. The Deploy Gate workflow runs two checks on it. **Contracts** runs the full suite, `mise exec -- task contracts:validate`. **Render** uses flux-local to build every Kustomization and template every HelmRelease.
+2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases.
 3. When both pass, **Promote** fast-forwards `deploy` to that commit. A newer commit that passes first carries older ones with it, and `deploy` never moves backward.
 4. GitHub's push webhook makes Flux fetch `deploy` immediately. Without it, Flux polls every minute.
 
@@ -40,6 +40,12 @@ Run the full suite on its own and read its exit status. Piped into `tail` or `he
 ```sh
 mise exec -- task contracts:validate
 ```
+
+To check a bootstrap chart change on its own, run `mise exec -- task bootstrap:render`.
+Helmfile reads the chart URL, version and values from each Flux HelmRelease.
+The fast check compares the resolved plan and startup order offline. The render
+fetches the charts and checks for the required CRDs and workloads without
+decrypting secrets or contacting the cluster.
 
 ## Check whether a commit is live
 

@@ -51,6 +51,8 @@ jobs:
             python
             aqua:fluxcd/flux2
             aqua:go-task/task
+            aqua:helm/helm
+            aqua:helmfile/helmfile
             aqua:koalaman/shellcheck
             aqua:kubernetes-sigs/kustomize
             aqua:mikefarah/yq
