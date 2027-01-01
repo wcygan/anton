@@ -12,9 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 from deploy_checks import LB_IP, REPO, kube_get  # noqa: E402
+from deploy_routing import gateway_zone  # noqa: E402
 
 NETWORK = REPO / "kubernetes/apps/network"
-LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 
 
 def intended_ip(path, expression):
@@ -28,10 +28,7 @@ def intended_ip(path, expression):
 def service_name(corefile):
     # k8s_gateway synthesizes <service>.<namespace>.<zone> for LoadBalancers.
     # Reject unexpected input before passing a single absolute name to dig.
-    zones = re.findall(r"(?m)^\s*k8s_gateway\s+([^\s{}]+)\s*\{", corefile)
-    if len(zones) != 1 or not re.fullmatch(rf"{LABEL}(?:\.{LABEL})+\.?", zones[0]):
-        raise ValueError("expected a single DNS zone")
-    name = f"envoy-internal.network.{zones[0].rstrip('.')}."
+    name = f"envoy-internal.network.{gateway_zone(corefile)}."
     if len(name) > 254:
         raise ValueError("DNS name too long")
     return name

@@ -91,15 +91,11 @@ tasks:
       - which actionlint flux helm helmfile kubeconform kustomize python3 shellcheck talosctl yq zizmor
 
   flate:test:
-    desc: Render and validate all Flux Kustomizations and HelmReleases with flate
-    cmd: >-
-      flate test
-      --no-progress
-      --strict-substitutions
-      -p ./kubernetes/apps
-      --supply scripts/data/flate-cluster-secrets.yaml
+    desc: Test the Flux cluster root with Flate using Anton's Kubernetes version
+    cmd: python3 scripts/flate.py test
     preconditions:
-      - which flate
+      - which python3 flate
+      - test -f talos/talenv.yaml
       - test -f scripts/data/flate-cluster-secrets.yaml
 
   hooks:install:
@@ -115,7 +111,7 @@ tasks:
       - which git gh
 
   deploy:verify:
-    desc: Check promotion, Flux and live Services and workloads (optionally follow SHA=<commit>)
+    desc: Verify promotion, Flux, workloads, Services, routes and TLS (optionally follow SHA=<commit>)
     env:
       VERIFY_DEPLOY_SHA: '{{.SHA}}'
     cmd: >-

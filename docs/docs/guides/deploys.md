@@ -19,7 +19,7 @@ flowchart TB
 ## How a commit reaches the cluster
 
 1. A commit lands on `main`: a direct push, a merged pull request, or a Renovate automerge.
-2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases. It checks that both DNS Services expose UDP and TCP on port 53 and that each target exists in the rendered containers. It also checks the internal and external Envoy listeners, their GatewayClass and EnvoyProxy, and the policy that disables NodePort allocation on the LAN load balancers.
+2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses Flate to build the Flux Kustomizations and template the HelmReleases. It checks the DNS ports, Envoy Gateways, HTTPRoutes, wildcard certificate and Flux webhook configuration.
 3. When both pass, **Promote** fast-forwards `deploy` to that commit. A newer commit that passes first carries older ones with it, and `deploy` never moves backward.
 4. GitHub's push webhook makes Flux fetch `deploy` immediately. Without it, Flux polls every minute.
 5. When Flux reconciles `network/k8s-gateway`, it checks the HelmRelease, Deployment and Service. The Kustomization waits until the Service exposes both DNS transports on port 53 and has its requested load balancer address. If either transport disappears, Flux reports the health check failure after the reconciliation timeout.
@@ -41,6 +41,19 @@ Run the full suite on its own and read its exit status. Piped into `tail` or `he
 ```sh
 mise exec -- task contracts:validate
 ```
+
+Run `mise exec -- task flate:test` to test the working tree. Flate starts at
+`kubernetes/flux/cluster`, the path configured on the FluxInstance. Flate and
+kubeconform both read `kubernetesVersion` from `talos/talenv.yaml`. The pull
+request diff uses the proposed version for both sides of the comparison.
+
+Run `mise exec -- python3 scripts/verify-deploy-gate.py render` to check the
+committed network configuration at `HEAD` without cluster access. Both DNS
+Services must expose UDP and TCP on port 53 with matching container ports.
+The LAN load balancers must disable NodePort allocation. The check also
+follows the Envoy listener and certificate references, the HTTPS redirect
+and the GitHub webhook route. The FluxInstance must enable the notification
+controller that serves the webhook.
 
 To check a bootstrap chart change on its own, run `mise exec -- task bootstrap:render`.
 Helmfile reads the chart URL, version and values from each Flux HelmRelease.
@@ -74,9 +87,17 @@ mise exec -- task deploy:verify SHA=<commit>
 
 The first command checks the current state. The second follows a commit for up to 15 minutes, including a later promoted commit that contains it. Start it before promotion to observe the transition. A later start only establishes when you first saw the revision.
 
-After Flux applies the revision, both commands render that exact Git commit in a temporary directory with dummy substitutions. They check the public repository's rendered Services, Deployments and DaemonSets. Each Service port must reach the expected Ready Pods through EndpointSlices. The checks also compare replica counts, rollout generations and placement where the manifest requires hostname spread. A missing TCP port fails even when Helm reports Ready.
+After Flux applies the revision, both commands render that exact Git commit in a temporary directory with its own Kubernetes version and dummy substitutions. They check the public repository's rendered Services, Deployments and DaemonSets. Each Service port must reach the expected Ready Pods through EndpointSlices. The checks also compare replica counts, rollout generations and placement where the manifest requires hostname spread. A missing TCP port fails even when Helm reports Ready.
 
-Envoy Gateway creates the proxy Services and Deployments after Flux applies the manifests. The verifier checks that each pair belongs to the current Gateway UID, that both listeners are programmed and that the assigned IP, ports and Ready backends match the promoted configuration. The private auxiliary repository and other controller-generated resources remain outside this check.
+Envoy Gateway creates the proxy Services and Deployments after Flux applies the manifests. The verifier checks that each pair belongs to the current Gateway UID, that both listeners are programmed and that the assigned IP, ports and Ready backends match the promoted configuration.
+
+The verifier reads the live DNS zone from the k8s-gateway ConfigMap and checks three parts of the request path.
+
+- **Routes.** Envoy must report `Accepted` and `ResolvedRefs` for the current generation of each HTTPRoute on each intended listener. The HTTP listeners on both Gateways must redirect to HTTPS. The external HTTPS listener must route the GitHub webhook to `flux-system/webhook-receiver` on TCP port 80.
+- **TLS.** Both HTTPS listeners must reference the Secret named by the wildcard Certificate. The Certificate must cover the zone and its wildcard, report `Ready` and be within its validity period.
+- **Flux webhook.** The Service must point to Ready notification controller Pods. The GitHub Receiver must report `Ready`, have a webhook path and accept push events for both the Flux GitRepository and Kustomization.
+
+These checks read Kubernetes objects without reading Secret data or sending test traffic. They do not establish that a client completed a TLS handshake or GitHub delivered a webhook. Resources from the private auxiliary repository remain outside the check.
 
 An **unexpected NodePort** means a Service still has a port on each node even though the render disables automatic allocation and requests no such port. [Kubernetes retains existing allocations](https://kubernetes.io/docs/concepts/services-networking/service/#disabling-load-balancer-nodeport-allocation). Check direct clients and router forwarding rules before removing a port. Verification only reads the cluster.
 

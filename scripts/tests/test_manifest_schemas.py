@@ -48,6 +48,21 @@ class ManifestSchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing"):
                 MOD.read_kubernetes_version(Path(tmp))
 
+    def test_version_requires_one_complete_release_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            talenv = root / "talos/talenv.yaml"
+            talenv.parent.mkdir()
+            for value in ("1.41.3", "'v1.41.3'", '"1.41.3" # pin'):
+                talenv.write_text(f"kubernetesVersion: {value}\n")
+                self.assertEqual(MOD.read_kubernetes_version(root), "1.41.3")
+            for content in ("# kubernetesVersion: v1.41.3", "kubernetesVersion: v1.41",
+                            "kubernetesVersion: v1.41.3 garbage", "kubernetesVersion: 'v1.41.3",
+                            "kubernetesVersion: v1.41.3\nkubernetesVersion: v1.42.0"):
+                with self.subTest(content=content), self.assertRaisesRegex(RuntimeError, "kubernetesVersion"):
+                    talenv.write_text(content)
+                    MOD.read_kubernetes_version(root)
+
     def test_collect_manifests_includes_namespace_and_artifactgenerator_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

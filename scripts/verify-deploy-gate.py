@@ -3,11 +3,11 @@
 
 Run with `mise exec -- python3 scripts/verify-deploy-gate.py <journey>`:
 
-  render      Verify DNS transports and Envoy Gateway inputs at HEAD without
-              cluster access.
+  render      Verify DNS, Envoy Gateways, routes, TLS and the Flux webhook
+              at HEAD without cluster access.
   steady      One read of the committed sync ref, the FluxInstance, the
               flux-system source, deploy against main, the gate run for main's
-              head, every Kustomization and the resulting live workloads.
+              head, every Kustomization, live workloads and routing.
   follow SHA  After a push to main, wait until the cluster applies SHA (or a
               later main commit) from deploy, compare the first observation
               with Promote and verify the live rollout.
@@ -526,7 +526,7 @@ def kube_context():
 def check_render(_args):
     sha = ref_sha("HEAD")
     render(sha)
-    print(f"PASS  render     DNS transports and Envoy Gateway inputs match the network contract in {short(sha)}")
+    print(f"PASS  render     DNS, Envoy Gateways, routes, TLS and Flux webhook verified in {short(sha)}")
     return PASS, {"sha": sha}
 
 
@@ -679,8 +679,8 @@ def hook(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="journey", required=True)
-    sub.add_parser("render", help="verify committed DNS transports and Envoy Gateway inputs without cluster access")
-    sub.add_parser("steady", help="check that the gate, deploy and Flux agree right now")
+    sub.add_parser("render", help="verify committed DNS, Envoy, routes, TLS and Flux webhook without cluster access")
+    sub.add_parser("steady", help="check the gate, deploy, Flux, live workloads and routing right now")
     follow_parser = sub.add_parser("follow", help="follow a main commit through promotion and live verification")
     follow_parser.add_argument("sha")
     follow_parser.add_argument("--timeout", type=float, default=900)
