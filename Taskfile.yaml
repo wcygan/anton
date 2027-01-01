@@ -78,16 +78,17 @@ tasks:
     cmds:
       - python3 scripts/run-fast-contracts.py
     preconditions:
-      - which actionlint flux kustomize python3 shellcheck talosctl yq zizmor
+      - which actionlint flux helm helmfile kustomize python3 shellcheck talosctl yq zizmor
 
   contracts:validate:
     desc: Validate committed cluster operation contracts (the deploy gate runs this)
     cmds:
       - task: contracts:fast
+      - task: bootstrap:render
       - python3 scripts/validate-manifest-schemas.py
       - python3 scripts/run-tests.py
     preconditions:
-      - which actionlint flux kubeconform kustomize python3 shellcheck talosctl yq zizmor
+      - which actionlint flux helm helmfile kubeconform kustomize python3 shellcheck talosctl yq zizmor
 
   flate:test:
     desc: Render and validate all Flux Kustomizations and HelmReleases with flate

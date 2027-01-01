@@ -3,28 +3,46 @@ version: '3'
 
 tasks:
 
+  render:
+    desc: Render bootstrap CRDs and applications without cluster access or decryption
+    cmd: bash "{{.SCRIPTS_DIR}}/bootstrap-apps.sh" --render-only
+    preconditions:
+      - which helm helmfile yq
+
   talos:
     desc: Bootstrap the Talos cluster
     dir: '{{.TALOS_DIR}}'
     cmds:
-      - '[ -f talsecret.sops.yaml ] || talosctl gen secrets -o - | sops --filename-override talos/talsecret.sops.yaml --encrypt /dev/stdin > talsecret.sops.yaml'
-      - uv run --no-project --script {{.SCRIPTS_DIR}}/talos-genconfig.py
+      - task: :talos:generate-config
       - |
         cluster_name=$(yq -e '.clusterName' talconfig.yaml)
+        nodes=$(yq -e '.nodes[] | [.hostname, .ipAddress] | @tsv' talconfig.yaml)
         while IFS=$'\t' read -r hostname ip; do
           talosctl apply-config --insecure --nodes "$ip" --file "clusterconfig/${cluster_name}-${hostname}.yaml"
-        done < <(yq -e '.nodes[] | [.hostname, .ipAddress] | @tsv' talconfig.yaml)
-      - |
-        first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
-        until talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes "$first_cp" --endpoints "$first_cp" bootstrap; do sleep 10; done
-      - |
-        first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
-        until talosctl --talosconfig {{.TALOSCONFIG_ADMIN}} --nodes "$first_cp" --endpoints "$first_cp" kubeconfig {{.ROOT_DIR}} --force; do sleep 10; done
+        done <<< "$nodes"
+      # Retry only status reads. A failed bootstrap RPC may already have taken effect.
+      - cmd: |
+          first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
+          first_node() {
+            talosctl --talosconfig "{{.TALOSCONFIG_ADMIN}}" --nodes "$first_cp" --endpoints "$first_cp" "$@"
+          }
+          echo "Waiting for the first control plane to boot and sync its clock"
+          until stage=$(first_node get machinestatus -o yaml | yq '.spec.stage') &&
+                [[ "$stage" == booting || "$stage" == running ]] &&
+                synced=$(first_node get timestatus -o yaml | yq '.spec.synced') && [[ "$synced" == true ]]; do
+            sleep 5
+          done
+          first_node bootstrap
+        timeout: 10m
+      - cmd: |
+          first_cp=$(yq -e '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talconfig.yaml)
+          until talosctl --talosconfig "{{.TALOSCONFIG_ADMIN}}" --nodes "$first_cp" --endpoints "$first_cp" kubeconfig "{{.ROOT_DIR}}" --force; do
+            sleep 10
+          done
+        timeout: 10m
     preconditions:
-      - test -f {{.ROOT_DIR}}/.sops.yaml
-      - test -f {{.SOPS_AGE_KEY_FILE}}
-      - test -f {{.TALOS_DIR}}/talconfig.yaml
-      - which uv talosctl sops yq
+      - msg: Restore the encrypted Talos inputs before bootstrapping Anton
+        sh: test -s talsecret.sops.yaml && test -s talenv.sops.yaml
 
   apps:
     desc: Bootstrap apps into the Talos cluster
