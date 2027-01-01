@@ -150,6 +150,9 @@ def main(argv: Optional[list] = None) -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(message + "\n")
+            if outcome != "skipped":
+                handle.write(f"\nVerify Flux and the live rollout from an Anton checkout with "
+                             f"`mise exec -- task deploy:verify SHA={args.commit}`.\n")
     return 0
 
 

@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # Install only flate instead of all of .mise.toml.
+      # This job renders committed manifests with dummy substitutions and no cluster access.
       MISE_EXEC_AUTO_INSTALL: "false"
     steps:
       - name: Checkout
@@ -82,7 +82,7 @@ jobs:
       - name: Install tools
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          install_args: github:home-operations/flate
+          install_args: python github:home-operations/flate
 
       - name: Run flate test
         run: >-
@@ -91,6 +91,9 @@ jobs:
           --strict-substitutions
           -p ./kubernetes/apps
           --supply scripts/data/flate-cluster-secrets.yaml
+
+      - name: Verify rendered DNS Service and container ports
+        run: mise exec -- python3 scripts/verify-deploy-gate.py render
 
   promote:
     name: Promote

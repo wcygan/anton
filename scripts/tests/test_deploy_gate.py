@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -204,6 +205,7 @@ class WorkflowTests(unittest.TestCase):
         render = self.jobs["render"]
         self.assertEqual(render["name"], "Render")
         commands = [step.get("run", "") for step in render["steps"]]
+        self.assertIn("mise exec -- python3 scripts/verify-deploy-gate.py render", commands)
         self.assertTrue(
             any(
                 "flate test" in command
@@ -212,8 +214,32 @@ class WorkflowTests(unittest.TestCase):
             )
         )
 
+    def test_promotion_summary_offers_a_pinned_check_only_for_commits_on_main(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary"
+            client = FakeGitHub(deploy=MAIN[0])
+            with (mock.patch.object(promoter, "github_client", return_value=client),
+                  mock.patch.dict(os.environ, GH_TOKEN="dummy", GITHUB_STEP_SUMMARY=str(summary)),
+                  contextlib.redirect_stdout(io.StringIO())):
+                for commit in (MAIN[-1], STRAY):
+                    self.assertEqual(promoter.main(["--repository", REPOSITORY, "--commit", commit]), 0)
+            self.assertIn(f"task deploy:verify SHA={MAIN[-1]}", summary.read_text())
+            self.assertNotIn(f"task deploy:verify SHA={STRAY}", summary.read_text())
+
 
 class FluxSourceTests(unittest.TestCase):
+    def test_flux_checks_the_installed_dns_service_after_helm(self):
+        spec = yq_json("kubernetes/apps/network/k8s-gateway/ks.yaml", ".spec")
+        self.assertFalse(spec["wait"])  # wait=true would ignore the explicit health checks.
+        targets = {(h["kind"], h["namespace"], h["name"]) for h in spec["healthChecks"]}
+        self.assertEqual(targets, {(kind, "network", "k8s-gateway")
+                                   for kind in ("HelmRelease", "Deployment", "Service")})
+        service = next(h for h in spec["healthCheckExprs"] if h["kind"] == "Service")
+        self.assertEqual(service["apiVersion"], "v1")
+        for protocol in ("UDP", "TCP"):
+            self.assertIn(f"p.port == 53 && p.protocol == '{protocol}'", service["current"])
+        self.assertIn("lbipam.cilium.io/ips", service["current"])
+
     def test_flux_reconciles_only_the_promoted_branch(self):
         sync = yq_json("kubernetes/apps/flux-system/flux-instance/app/helmrelease.yaml",
                        ".spec.values.instance.sync")

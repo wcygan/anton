@@ -3,12 +3,14 @@
 
 Run with `mise exec -- python3 scripts/verify-deploy-gate.py <journey>`:
 
+  render      Verify both DNS Services and their container ports at HEAD
+              without cluster access.
   steady      One read of the committed sync ref, the FluxInstance, the
               flux-system source, deploy against main, the gate run for main's
-              head, and every Kustomization.
+              head, every Kustomization and the resulting live workloads.
   follow SHA  After a push to main, wait until the cluster applies SHA (or a
-              later main commit) from deploy, then prove it arrived only after
-              the gate's Promote job finished.
+              later main commit) from deploy, compare the first observation
+              with Promote and verify the live rollout.
   hook        Exercise the pre-push hook in a throwaway clone against a local
               bare remote. Nothing is pushed to GitHub or to this checkout.
 
@@ -32,6 +34,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts" / "lib"))
+
+from deploy_checks import kube_get, kubectl_prefix, render, verify_live  # noqa: E402
+
 DEPLOY_REF = "refs/heads/deploy"
 HELMRELEASE = "kubernetes/apps/flux-system/flux-instance/app/helmrelease.yaml"
 WORKFLOW = "deploy-gate.yaml"
@@ -338,7 +344,7 @@ def evaluate_follow(sha, observed, run_, jobs):
     if observed["applied_at"] is None:
         return WAIT, f"Flux fetched {short(seen)} but not every Kustomization applied it in time"
     via = "" if seen == sha else f" via later main commit {short(seen)}"
-    return PASS, (f"{short(sha)} reached the cluster{via} {-lead:.0f}s after Promote finished; "
+    return PASS, (f"first observed {short(sha)}{via} {-lead:.0f}s after Promote finished; "
                   f"all Kustomizations applied it by {stamp(observed['applied_at'])}")
 
 
@@ -365,11 +371,6 @@ def contains(newer, older):
     if run(["git", "cat-file", "-e", f"{newer}^{{commit}}"]).returncode != 0:
         fetch()
     return is_ancestor(older, newer)
-
-
-def kube(*args):
-    raw = output(["kubectl", "--request-timeout=15s", *args, "-o", "json"])
-    return json.loads(raw)
 
 
 def ready(obj):
@@ -456,12 +457,25 @@ def parse_cluster(repo, instance, kustomizations, artifact_generators=(), extern
 
 
 def read_cluster():
-    repo = kube("-n", "flux-system", "get", "gitrepository", "flux-system")
-    instance = kube("-n", "flux-system", "get", "fluxinstance", "flux")
-    items = kube("get", "kustomizations.kustomize.toolkit.fluxcd.io", "-A")["items"]
-    generators = kube("get", "artifactgenerators.source.extensions.fluxcd.io", "-A")["items"]
-    artifacts = kube("get", "externalartifacts.source.toolkit.fluxcd.io", "-A")["items"]
+    repo = kube_get("gitrepository", "flux-system", "-n", "flux-system")
+    instance = kube_get("fluxinstance", "flux", "-n", "flux-system")
+    items = kube_get("kustomizations.kustomize.toolkit.fluxcd.io", "-A")["items"]
+    generators = kube_get("artifactgenerators.source.extensions.fluxcd.io", "-A")["items"]
+    artifacts = kube_get("externalartifacts.source.toolkit.fluxcd.io", "-A")["items"]
     return parse_cluster(repo, instance, items, generators, artifacts)
+
+
+def live_check(sha):
+    status, detail = verify_live(sha)
+    # Rendering and reading several namespaces can span a second promotion.
+    # Discard the comparison if it no longer describes Flux's current source.
+    source = kube_get("gitrepository", "flux-system", "-n", "flux-system")
+    revision = source.get("status", {}).get("artifact", {}).get("revision")
+    if source_ref(source["spec"].get("ref")) != DEPLOY_REF:
+        status, detail = FAIL, "flux-system stopped tracking deploy during verification"
+    elif revision != f"{DEPLOY_REF}@sha1:{sha}" or ready(source)[0] != "True":
+        status, detail = WAIT, "Flux source changed or lost readiness during verification"
+    return {"check": "live", "status": status, "detail": detail}
 
 
 def gate_runs():
@@ -509,9 +523,18 @@ def kube_context():
 # ------------------------------------------------------------------ journeys
 
 
+def check_render(_args):
+    sha = ref_sha("HEAD")
+    render(sha)
+    print(f"PASS  render     k8s-gateway and kube-dns serve UDP/53 and TCP/53 in {short(sha)}")
+    return PASS, {"sha": sha}
+
+
 def steady(_args):
     state = gather_steady()
     checks = evaluate_steady(state)
+    if overall(c["status"] for c in checks) == PASS:
+        checks.append(live_check(state["deploy"]))
     for check in checks:
         print(f"{check['status'].upper():4}  {check['check']:9}  {check['detail']}")
     verdict = overall(c["status"] for c in checks)
@@ -525,6 +548,7 @@ def follow(args):
         return FAIL, {"detail": f"{args.sha} is not on origin/main; push it to main first"}
     started = now()
     observed = {"reads": None, "seen_sha": None, "seen_at": None, "applied_at": None}
+    live = None
     deadline = time.monotonic() + args.timeout
     print(f"following {short(sha)}; the cluster is polled every {args.interval}s for up to {args.timeout:.0f}s",
           flush=True)
@@ -540,11 +564,15 @@ def follow(args):
             break
         revision = cluster["source"]["revision"]
         current = revision.rsplit(":", 1)[-1]
-        if observed["seen_at"] is None and revision.startswith(DEPLOY_REF) and contains(current, sha):
+        if current != observed["seen_sha"]:
+            observed.update(seen_sha=None, seen_at=None, applied_at=None)
+            live = None
+        if (observed["seen_at"] is None and revision == f"{DEPLOY_REF}@sha1:{current}"
+                and re.fullmatch("[0-9a-f]{40}", current) and contains(current, sha)):
             observed.update(seen_sha=current, seen_at=now())
-            print(f"{stamp(observed['seen_at'])}  Flux fetched {revision}", flush=True)
-        if observed["seen_at"] is not None:
-            if cluster_applied(cluster, revision):
+            print(f"{stamp(observed['seen_at'])}  observed Flux at {revision}", flush=True)
+        if observed["seen_at"] is not None and cluster["source"]["ready"] and cluster_applied(cluster, revision):
+            if observed["applied_at"] is None:
                 observed["applied_at"] = now()
                 git_root = sum(
                     1 for k in cluster["kustomizations"]
@@ -557,14 +585,24 @@ def follow(args):
                 else:
                     print(f"{stamp(observed['applied_at'])}  all {git_root} Kustomizations on flux-system applied it",
                           flush=True)
+            check = live_check(current)
+            if check != live:
+                print(f"{check['status'].upper():4}  live       {check['detail']}", flush=True)
+            live = check
+            if live["status"] != WAIT:
                 break
         time.sleep(args.interval)
     target = observed["seen_sha"] or sha
     run_ = run_for(target, gate_runs())
     jobs = run_jobs(run_["databaseId"]) if run_ else []
     verdict, detail = evaluate_follow(sha, observed, run_, jobs)
+    if live:
+        if verdict == PASS and live["status"] != PASS:
+            detail = f"{short(target)} was applied but live verification did not pass: {live['detail']}"
+        verdict = overall([verdict, live["status"]])
     print(f"{verdict.upper():4}  follow     {detail}")
     return verdict, {"sha": sha, "started_at": stamp(started), "detail": detail, "run": run_, "jobs": jobs,
+                     "live": live,
                      "observed": {**observed, "seen_at": stamp(observed["seen_at"]),
                                   "applied_at": stamp(observed["applied_at"])}}
 
@@ -641,8 +679,9 @@ def hook(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="journey", required=True)
+    sub.add_parser("render", help="verify both DNS transports in the committed render without cluster access")
     sub.add_parser("steady", help="check that the gate, deploy and Flux agree right now")
-    follow_parser = sub.add_parser("follow", help="prove a main commit reached the cluster only after Promote")
+    follow_parser = sub.add_parser("follow", help="follow a main commit through promotion and live verification")
     follow_parser.add_argument("sha")
     follow_parser.add_argument("--timeout", type=float, default=900)
     follow_parser.add_argument("--interval", type=float, default=5)
@@ -654,7 +693,9 @@ def main(argv=None):
 
     started = now()
     try:
-        verdict, record = {"steady": steady, "follow": follow, "hook": hook}[args.journey](args)
+        if args.journey in ("steady", "follow"):
+            kubectl_prefix()
+        verdict, record = {"render": check_render, "steady": steady, "follow": follow, "hook": hook}[args.journey](args)
     except (RuntimeError, subprocess.SubprocessError, OSError, json.JSONDecodeError) as error:
         verdict, record = FAIL, {"error": str(error)}
         print(f"FAIL  {args.journey}: {error}")
@@ -663,7 +704,8 @@ def main(argv=None):
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps({
             "journey": args.journey, "verdict": verdict, "started_at": stamp(started), "finished_at": stamp(now()),
-            "checkout": output(["git", "rev-parse", "HEAD"]), "kube_context": kube_context(), **record,
+            "checkout": output(["git", "rev-parse", "HEAD"]),
+            "kube_context": kube_context() if args.journey in ("steady", "follow") else None, **record,
         }, indent=2, default=str) + "\n")
         print(f"evidence: {args.evidence}")
     return EXIT[verdict]

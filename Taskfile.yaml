@@ -114,6 +114,24 @@ tasks:
     preconditions:
       - which git gh
 
+  deploy:verify:
+    desc: Check promotion, Flux and live Services and workloads (optionally follow SHA=<commit>)
+    env:
+      VERIFY_DEPLOY_SHA: '{{.SHA}}'
+    cmd: >-
+      {{if .SHA}}python3 scripts/verify-deploy-gate.py follow "$VERIFY_DEPLOY_SHA"
+      {{else}}python3 scripts/verify-deploy-gate.py steady{{end}}
+    preconditions:
+      - which git gh kubectl flate python3 yq
+      - test -f {{.KUBECONFIG}}
+
+  dns:smoke:
+    desc: Query Anton's LAN DNS server for the internal Envoy Service over UDP and TCP
+    cmd: python3 scripts/dns-smoke.py
+    preconditions:
+      - which python3 kubectl yq dig
+      - test -f {{.KUBECONFIG}}
+
   external-secrets:force-refresh:
     desc: Force one approved ExternalSecret to refresh from 1Password
     prompt: This mutates one ExternalSecret annotation. Continue?
