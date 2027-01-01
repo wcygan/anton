@@ -14,11 +14,15 @@ spec:
         mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
         operation: copy
   interval: 1h
+  upgrade:
+    # Client-side merges collapse TCP and UDP entries with the same port number.
+    serverSideApply: enabled
   # Cilium serves the LAN IP directly. The 3.x chart has no switch for NodePorts.
   postRenderers:
     - kustomize:
         patches:
           - target:
+              version: v1
               kind: Service
               name: k8s-gateway
             patch: |-
