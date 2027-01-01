@@ -3,8 +3,8 @@
 
 Run with `mise exec -- python3 scripts/verify-deploy-gate.py <journey>`:
 
-  render      Verify both DNS Services and their container ports at HEAD
-              without cluster access.
+  render      Verify DNS transports and Envoy Gateway inputs at HEAD without
+              cluster access.
   steady      One read of the committed sync ref, the FluxInstance, the
               flux-system source, deploy against main, the gate run for main's
               head, every Kustomization and the resulting live workloads.
@@ -526,7 +526,7 @@ def kube_context():
 def check_render(_args):
     sha = ref_sha("HEAD")
     render(sha)
-    print(f"PASS  render     k8s-gateway and kube-dns serve UDP/53 and TCP/53 in {short(sha)}")
+    print(f"PASS  render     DNS transports and Envoy Gateway inputs match the network contract in {short(sha)}")
     return PASS, {"sha": sha}
 
 
@@ -679,7 +679,7 @@ def hook(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="journey", required=True)
-    sub.add_parser("render", help="verify both DNS transports in the committed render without cluster access")
+    sub.add_parser("render", help="verify committed DNS transports and Envoy Gateway inputs without cluster access")
     sub.add_parser("steady", help="check that the gate, deploy and Flux agree right now")
     follow_parser = sub.add_parser("follow", help="follow a main commit through promotion and live verification")
     follow_parser.add_argument("sha")
