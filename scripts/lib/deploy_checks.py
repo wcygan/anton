@@ -1,4 +1,4 @@
-"""Check rendered workloads and Envoy Gateway's generated data planes at one promoted commit."""
+"""Check workloads, Services and ingress against one promoted Git commit."""
 
 import io
 import json
@@ -12,11 +12,16 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from cluster_render import SUPPLY, TALENV, flate_command
 from cluster_target_contract import TargetPreflightError, anton_kubectl_prefix
+from deploy_routing import (
+    ENVOY_CONTROLLER, ROUTING_KINDS, certificate_name, check_certificate, check_receiver,
+    check_route, gateway_zone, validate_routing,
+)
+from deploy_status import Drift, Settling, require_conditions
 
 REPO = Path(__file__).resolve().parents[2]
 LB_IP = "lbipam.cilium.io/ips"
-SUPPLY = "scripts/data/flate-cluster-secrets.yaml"
 WORKLOADS = {"Deployment", "DaemonSet"}
 LIVE_KINDS = ("services,deployments.apps,daemonsets.apps,replicasets.apps,pods,"
               "endpointslices.discovery.k8s.io,helmreleases.helm.toolkit.fluxcd.io")
@@ -55,26 +60,27 @@ def render(sha):
         raise RuntimeError("expected a full deploy commit SHA")
     with tempfile.TemporaryDirectory(prefix="anton-deploy-") as directory:
         archive = subprocess.run(
-            ["git", "archive", sha, "kubernetes", SUPPLY], cwd=REPO,
+            ["git", "archive", sha, "kubernetes", SUPPLY, TALENV], cwd=REPO,
             check=True, capture_output=True, timeout=30,
         )
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:
             files.extractall(directory, filter="data")
-        # flate resolves Flux paths from the repository root. Start at the
-        # cluster Kustomization so each child has just one producer.
+        # Flate resolves Flux paths from the Git root of the extracted tree.
         subprocess.run(["git", "init", "-q"], cwd=directory, check=True, capture_output=True, timeout=10)
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("FLATE_", "SOPS_", "GIT_")) and k != "KUBECONFIG"}
         result = subprocess.run(
-            ["flate", "build", "--no-progress", "--strict-substitutions", "-p", "./kubernetes/flux/cluster",
-             "--supply", SUPPLY, "--only-kinds", "Service,Deployment,DaemonSet,Gateway,GatewayClass,EnvoyProxy",
+            [*flate_command(Path(directory), "build"),
+             "--only-kinds", "Service,Deployment,DaemonSet,Gateway,GatewayClass,EnvoyProxy,ConfigMap,"
+                             "HTTPRoute,Certificate,Receiver,FluxInstance",
              "-o", "json"],
             cwd=directory, env=env, capture_output=True, check=True, timeout=120,
         )
         objects = json.loads(result.stdout)
     validate_dns(objects)
     envoy = validate_envoy(objects)
-    return [o for o in objects if o["kind"] in WORKLOADS or o["kind"] == "Service"] + envoy
+    routing = validate_routing(objects, [o for o in envoy if o["kind"] == "Gateway"])
+    return [o for o in objects if o["kind"] in WORKLOADS or o["kind"] == "Service"] + envoy + routing
 
 
 def validate_dns(objects):
@@ -101,14 +107,6 @@ def validate_dns(objects):
             if number == 53 and not any(proto == protocol and target in (label, port)
                                         for _, label, proto, port in ports):
                 raise RuntimeError(f"render of {namespace}/{name} has no {protocol} container port for {target}")
-
-
-class Drift(Exception):
-    """A settled object differs from the promoted render."""
-
-
-class Settling(Exception):
-    """A controller is still rolling out the promoted revision."""
 
 
 def ready(obj):
@@ -282,7 +280,7 @@ def validate_envoy(objects):
                if o["kind"] == "GatewayClass" or o["metadata"].get("namespace") == "network"}
     klass = network.get(("GatewayClass", "envoy"), {}).get("spec", {})
     ref = {"group": "gateway.envoyproxy.io", "kind": "EnvoyProxy", "name": "envoy", "namespace": "network"}
-    if (klass.get("controllerName") != "gateway.envoyproxy.io/gatewayclass-controller"
+    if (klass.get("controllerName") != ENVOY_CONTROLLER
             or klass.get("parametersRef") != ref):
         raise RuntimeError("render of GatewayClass envoy must reference network/EnvoyProxy envoy")
     proxy = network.get(("EnvoyProxy", "envoy"))
@@ -306,14 +304,7 @@ def check_conditions(obj, *required, listener=None):
     if listener:
         label += f" listener {listener}"
         status = next((s for s in status.get("listeners", []) if s["name"] == listener), {})
-    conditions = {c["type"]: c for c in status.get("conditions", [])}
-    for key in required:
-        condition = conditions.get(key, {})
-        if (condition.get("observedGeneration") != obj["metadata"]["generation"]
-                or condition.get("status") == "Unknown"):
-            raise Settling(f"{label} has not reported {key} for its current generation")
-        if condition.get("status") != "True":
-            raise Drift(f"{label} is not {key}")
+    require_conditions(status, obj["metadata"]["generation"], label, *required)
 
 
 def check_gateway(want, settings, live, objects):
@@ -368,7 +359,37 @@ def check_gateways(desired, live, objects):
     return [check_gateway(want, settings, live, objects) for want in gateways]
 
 
-def compare_namespace(desired, objects):
+def check_webhook_backend(live, objects):
+    """Flux Operator generates this backend outside Flate's workload render."""
+    service = live.get(("Service", "webhook-receiver"))
+    deployment = live.get(("Deployment", "notification-controller"))
+    owner = {"app.kubernetes.io/managed-by": "flux-operator", "fluxcd.controlplane.io/name": "flux",
+             "fluxcd.controlplane.io/namespace": "flux-system"}
+    for resource, label in ((service, "Service webhook-receiver"), (deployment, "Deployment notification-controller")):
+        if not resource or resource["metadata"].get("deletionTimestamp"):
+            raise Drift(f"missing or deleting {label}")
+        if not owner.items() <= resource["metadata"].get("labels", {}).items():
+            raise Drift(f"{label} lacks the Flux instance labels")
+    spec = deployment["spec"]
+    selector = service["spec"].get("selector", {})
+    if (service["spec"].get("type", "ClusterIP") != "ClusterIP"
+            or selector.get("app") != "notification-controller"
+            or selector != spec["selector"].get("matchLabels")):
+        raise Drift("Service webhook-receiver must select the notification controller as a ClusterIP")
+    ports = [p for p in service["spec"]["ports"] if p["port"] == 80 and p.get("protocol", "TCP") == "TCP"]
+    if len(ports) != 1 or ports[0].get("targetPort") != "http-webhook":
+        raise Drift("Service webhook-receiver must map TCP/80 to http-webhook")
+    pods = check_rollout(deployment, objects, spec.get("replicas", 1), None)
+    named_ports = {p for p in container_ports(spec["template"]["spec"]) if p[1:3] == ("http-webhook", "TCP")}
+    if len(named_ports) != 1 or any(not named_ports <= container_ports(p["spec"]) for p in pods):
+        raise Drift("Deployment notification-controller and its Pods must expose the same TCP/http-webhook port")
+    if any(not selector.items() <= p["metadata"].get("labels", {}).items() for p in [spec["template"], *pods]):
+        raise Drift("Service webhook-receiver does not select the notification controller Pods")
+    # Only the HTTP port is a backend of the public route.
+    check_endpoints({"metadata": {"name": "webhook-receiver"}, "spec": {"ports": ports}}, service, pods, objects)
+
+
+def compare_namespace(desired, objects, zone=None):
     live = {(o["kind"], o["metadata"]["name"]): o for o in objects}
     releases = {o["metadata"].get("labels", {}).get("helm.toolkit.fluxcd.io/name") for o in desired}
     for name in sorted(releases - {None}):
@@ -382,9 +403,22 @@ def compare_namespace(desired, objects):
             raise Drift(f"HelmRelease {name} is not Ready")
     for want in desired:
         key = want["kind"], want["metadata"]["name"]
+        if key[0] == "Certificate":
+            continue
         if key not in live or live[key]["metadata"].get("deletionTimestamp"):
             raise Drift(f"missing or deleting {key[0]} {key[1]}")
+        if want["kind"] == "HTTPRoute":
+            check_route(live[key], zone, live=True)
+        elif want["kind"] == "Receiver":
+            check_receiver(live[key], expected=want)
+            check_webhook_backend(live, objects)
     generated = check_gateways(desired, live, objects)
+    if any(o["kind"] == "Certificate" for o in desired):
+        cert = live.get(("Certificate", certificate_name(zone)))
+        if not cert or cert["metadata"].get("deletionTimestamp"):
+            raise Drift("missing or deleting network wildcard Certificate")
+        gateways = [live["Gateway", name] for name in sorted(GATEWAYS)]
+        check_certificate(cert, zone, gateways, live=True)
     services = [o for o in desired if o["kind"] == "Service"]
     errors = []
     for want in services + [service for service, _ in generated]:
@@ -412,27 +446,40 @@ def compare_namespace(desired, objects):
 
 def verify_live(sha):
     namespaces = defaultdict(list)
-    for obj in render(sha):
+    rendered = render(sha)
+    routes = sum(o["kind"] == "HTTPRoute" for o in rendered)
+    zone = None
+    if routes:
+        config = kube_get("configmap", "k8s-gateway", "-n", "network")
+        try:
+            zone = gateway_zone(config.get("data", {}).get("Corefile", ""))
+        except ValueError:
+            return "fail", "network: cannot identify the k8s-gateway DNS zone"
+    for obj in rendered:
         # GatewayClass is cluster-scoped even when flate adds the Kustomization namespace.
         namespace = "network" if obj["kind"] == "GatewayClass" else obj["metadata"]["namespace"]
         namespaces[namespace].append(obj)
     services = workloads = 0
     waiting = []
     for namespace, desired in sorted(namespaces.items()):
-        gateways = sum(o["kind"] == "Gateway" for o in desired)
+        counts = Counter(o["kind"] for o in desired)
+        gateways = counts["Gateway"]
         kinds = f"{LIVE_KINDS},{ENVOY_KINDS}" if gateways else LIVE_KINDS
+        kinds += "".join(f",{api}" for kind, api in ROUTING_KINDS.items() if counts[kind])
         objects = kube_get(kinds, "-n", namespace)["items"]
         if gateways:
             objects.append(kube_get("gatewayclasses.gateway.networking.k8s.io", "envoy"))
         try:
-            compare_namespace(desired, objects)
+            compare_namespace(desired, objects, zone)
         except Drift as error:
             return "fail", f"{namespace}: {error}"
         except Settling as error:
             waiting.append(f"{namespace}: {error}")
-        services += gateways + sum(o["kind"] == "Service" for o in desired)
-        workloads += gateways + sum(o["kind"] in WORKLOADS for o in desired)
+        generated = gateways + counts["Receiver"]
+        services += generated + counts["Service"]
+        workloads += generated + sum(counts[k] for k in WORKLOADS)
     if waiting:
         return "wait", ", ".join(waiting)
+    routing = f", {routes} HTTPRoutes, wildcard Certificate and Flux Receiver" if routes else ""
     return "pass", (f"{services} Services and their ready endpoints, {workloads} workloads and replica "
-                    f"placement match {sha[:12]}")
+                    f"placement{routing} match {sha[:12]}")

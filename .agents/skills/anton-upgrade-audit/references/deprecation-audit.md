@@ -55,7 +55,11 @@ Empty findings are the desired state. Record collector counts and coverage: kube
 **Known false positives in Anton**:
 
 - Retired-stack CRDs or archived manifests may linger if an older cleanup missed them. Confirm no active HelmRelease references a flagged resource before treating it as real.
-- `flux-local` CI pre-validates manifests with a different target version than your local `K8S_VERSION`. Trust the skill's output (which uses `talenv.yaml`), not flux-local's.
+
+Flate and kubeconform use the Kubernetes version in `talos/talenv.yaml`.
+For a version bump, the pull request diff uses the proposed version on both
+sides. Run the deprecation checks against the intended upgrade target even
+when the render diff is empty.
 
 ### nova
 

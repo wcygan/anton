@@ -21,13 +21,15 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TALENV_RELATIVE = Path("talos") / "talenv.yaml"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+
+from cluster_render import read_kubernetes_version  # noqa: E402
+
 CRD_CATALOG = (
     "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/"
     "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
 _POSTBUILD_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?=([^}]*))?\}")
-_K8S_VERSION_RE = re.compile(r"(?m)^\s*kubernetesVersion:\s*['\"]?([^'\"\s#]+)['\"]?")
 
 
 def substitute_dummy_postbuild(text: str) -> str:
@@ -47,21 +49,6 @@ def substitute_dummy_postbuild(text: str) -> str:
         return "dummy-value"
 
     return _POSTBUILD_VAR.sub(replace, text)
-
-
-def read_kubernetes_version(root: Path = ROOT) -> str:
-    """Read kubernetesVersion from talos/talenv.yaml and strip any leading 'v'."""
-
-    talenv = root / TALENV_RELATIVE
-    if not talenv.is_file():
-        raise RuntimeError(f"missing {talenv}")
-    match = _K8S_VERSION_RE.search(talenv.read_text(encoding="utf-8"))
-    if not match:
-        raise RuntimeError(f"kubernetesVersion not found in {talenv}")
-    version = match.group(1).lstrip("v")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise RuntimeError(f"invalid kubernetesVersion {match.group(1)!r} in {talenv}")
-    return version
 
 
 def resolve_cache_dir(cli_cache_dir: Path | None) -> Path | None:

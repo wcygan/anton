@@ -5,7 +5,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -156,6 +158,34 @@ def yq_json(path, expression="."):
     return json.loads(subprocess.check_output(["yq", "-o=json", expression, str(REPO / path)], text=True))
 
 
+class FlateTests(unittest.TestCase):
+    def test_cli_uses_the_tree_pin_and_propagates_flate_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts/lib").mkdir(parents=True)
+            (root / "talos").mkdir()
+            for path in ("scripts/flate.py", "scripts/lib/cluster_render.py"):
+                shutil.copyfile(REPO / path, root / path)
+            (root / "talos/talenv.yaml").write_text("kubernetesVersion: v1.99.8\n")
+            stub = root / "flate"
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 17\n')
+            stub.chmod(0o700)
+            for command in (["test"], ["diff", "--base", "HEAD^1"]):
+                result = subprocess.run([sys.executable, root / "scripts/flate.py", *command],
+                                        env={**os.environ, "PATH": str(root)}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 17, result.stderr)
+                args = result.stdout.splitlines()
+                self.assertEqual(args[0], command[0])
+                self.assertEqual(args[args.index("-p") + 1], "./kubernetes/flux/cluster")
+                self.assertEqual(args[args.index("--kube-version") + 1], "1.99.8")
+                self.assertEqual(args[args.index("--supply") + 1], "scripts/data/flate-cluster-secrets.yaml")
+                if command[0] == "test":
+                    self.assertIn("--strict-substitutions", args)
+                else:
+                    self.assertEqual(args[args.index("--base") + 1], "HEAD^1")
+                    self.assertEqual(args[args.index("-o") + 1], "github")
+
+
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -206,13 +236,23 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(render["name"], "Render")
         commands = [step.get("run", "") for step in render["steps"]]
         self.assertIn("mise exec -- python3 scripts/verify-deploy-gate.py render", commands)
-        self.assertTrue(
-            any(
-                "flate test" in command
-                and "scripts/data/flate-cluster-secrets.yaml" in command
-                for command in commands
-            )
-        )
+        task = yq_json("Taskfile.yaml", '.tasks."flate:test"')
+        self.assertEqual(task["cmd"], "python3 scripts/flate.py test")
+        self.assertIn("mise exec -- " + task["cmd"], commands)
+        tools = " ".join(s.get("with", {}).get("install_args", "") for s in render["steps"]).split()
+        self.assertIn("python", tools)
+        self.assertIn("github:home-operations/flate", tools)
+
+    def test_pr_diff_uses_the_same_renderer_and_tracks_its_inputs(self):
+        jobs = yq_json(".github/workflows/flux-local.yaml", ".jobs")
+        commands = [step.get("run", "") for step in jobs["diff"]["steps"]]
+        self.assertTrue(any('mise exec -- python3 scripts/flate.py diff --base "${base}"' in s for s in commands))
+        tools = " ".join(s.get("with", {}).get("install_args", "") for s in jobs["diff"]["steps"]).split()
+        self.assertIn("python", tools)
+        self.assertIn("github:home-operations/flate", tools)
+        trigger = next(step["run"] for step in jobs["pre-job"]["steps"] if step.get("id") == "changed-files")
+        self.assertIn("talos/talenv", trigger)
+        self.assertIn("scripts/data/flate-cluster-secrets", trigger)
 
     def test_promotion_summary_offers_a_pinned_check_only_for_commits_on_main(self):
         with tempfile.TemporaryDirectory() as directory:

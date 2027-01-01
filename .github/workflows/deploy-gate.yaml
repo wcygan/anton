@@ -40,7 +40,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/kubeconform-cache
-          key: kubeconform-${{ runner.os }}-${{ hashFiles('talos/talenv.yaml', 'scripts/validate-manifest-schemas.py') }}
+          key: kubeconform-${{ runner.os }}-${{ hashFiles('talos/talenv.yaml', 'scripts/validate-manifest-schemas.py', 'scripts/lib/cluster_render.py') }}
           restore-keys: |
             kubeconform-${{ runner.os }}-
 
@@ -85,14 +85,9 @@ jobs:
           install_args: python github:home-operations/flate
 
       - name: Run flate test
-        run: >-
-          mise exec -- flate test
-          --no-progress
-          --strict-substitutions
-          -p ./kubernetes/apps
-          --supply scripts/data/flate-cluster-secrets.yaml
+        run: mise exec -- python3 scripts/flate.py test
 
-      - name: Verify rendered DNS ports and Envoy Gateway inputs
+      - name: Verify rendered DNS, Envoy routes, TLS and Flux webhook
         run: mise exec -- python3 scripts/verify-deploy-gate.py render
 
   promote:

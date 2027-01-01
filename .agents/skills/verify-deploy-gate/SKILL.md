@@ -34,7 +34,7 @@ needs the usual authority. Break-glass pushes belong to the operator.
 
 | Journey | Command | Proves |
 |---|---|---|
-| Network render | `render` | HEAD has both DNS transports, both Envoy Gateways and their controller inputs. The LAN load balancers disable NodePort allocation. No cluster access is needed. |
+| Network render | `render` | HEAD has both DNS transports, LAN load balancers with NodePort allocation disabled, both Envoy Gateways, the HTTPRoutes, wildcard Certificate and Flux webhook configuration. No cluster access is needed. |
 | Settled state | `steady` | The gate, `deploy`, Flux and the live rollout agree on the revision at main. |
 | Commit to cluster | `follow <sha>` | Compare the first observation with Promote, then verify the Kustomizations and live rollout for the observed revision. |
 | Pre-push hook | `hook` | the hook passes a good commit, refuses one that fails `contracts:fast`, refuses `deploy` without break-glass, and accepts break-glass for a main commit |
@@ -47,9 +47,12 @@ Use `mise exec -- task deploy:verify` for a snapshot or append `SHA=<commit>`
 to follow a promotion without writing evidence. Start before promotion to
 observe the transition. Both paths compare the public render at the applied
 SHA with live Service ports, EndpointSlices, workload readiness and replica
-placement. For both Envoy Gateways they also check listener conditions and
-match the generated Service and Deployment to the current Gateway UID.
-Neither sends synthetic traffic. The separate `task dns:smoke`
+placement. Flate uses the cluster root and the Kubernetes version pinned
+in that commit. For both Envoy Gateways the checks match the generated
+Service and Deployment to the current Gateway UID and verify the listeners,
+HTTPRoute parent conditions and wildcard Certificate. They also verify the
+GitHub Receiver and follow its Service to Ready notification controller Pods.
+Neither journey sends synthetic traffic. The separate `task dns:smoke`
 requires explicit approval for the two LAN queries described in the deploy guide.
 
 Use the same evidence form for `follow <sha>` and `hook`. `follow` polls the cluster
@@ -77,6 +80,14 @@ line names the failing check:
 If `live` reports unexpected NodePorts, check for direct clients or router
 forwarding rules before proposing removal. Disabling allocation leaves old
 ports in place. A live patch requires explicit operator approval.
+
+For a route failure, match Envoy's parent status to the named Gateway and
+listener. Check `Accepted` and `ResolvedRefs` at the route's generation.
+For TLS, compare the HTTPS listeners' Secret references with the Certificate
+and check its Ready condition and validity dates. For the webhook, check the
+Receiver generation, events, targets and the Service's Ready endpoints.
+Keep the DNS zone and webhook path out of reports. A pass does not prove
+external TLS or webhook delivery.
 
 Never reconcile Flux to "fix" a commit that `deploy` does not hold yet; a
 reconcile cannot fetch it. Read `mise exec -- task deploy:status` first.
