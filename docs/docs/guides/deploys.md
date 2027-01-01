@@ -19,7 +19,7 @@ flowchart TB
 ## How a commit reaches the cluster
 
 1. A commit lands on `main`: a direct push, a merged pull request, or a Renovate automerge.
-2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases. It checks that both DNS Services expose UDP and TCP on port 53 and that each target exists in the rendered containers.
+2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases. It checks that both DNS Services expose UDP and TCP on port 53 and that each target exists in the rendered containers. It also checks the internal and external Envoy listeners, their GatewayClass and EnvoyProxy, and the policy that disables NodePort allocation on the LAN load balancers.
 3. When both pass, **Promote** fast-forwards `deploy` to that commit. A newer commit that passes first carries older ones with it, and `deploy` never moves backward.
 4. GitHub's push webhook makes Flux fetch `deploy` immediately. Without it, Flux polls every minute.
 5. When Flux reconciles `network/k8s-gateway`, it checks the HelmRelease, Deployment and Service. The Kustomization waits until the Service exposes both DNS transports on port 53 and has its requested load balancer address. If either transport disappears, Flux reports the health check failure after the reconciliation timeout.
@@ -74,7 +74,11 @@ mise exec -- task deploy:verify SHA=<commit>
 
 The first command checks the current state. The second follows a commit for up to 15 minutes, including a later promoted commit that contains it. Start it before promotion to observe the transition. A later start only establishes when you first saw the revision.
 
-After Flux applies the revision, both commands render that exact Git commit in a temporary directory with dummy substitutions. They check the public repository's rendered Services, Deployments and DaemonSets. Each Service port must reach the expected Ready Pods through EndpointSlices. The checks also compare replica counts, rollout generations and placement where the manifest requires hostname spread. A missing TCP port fails even when Helm reports Ready. The private auxiliary repository and resources generated later by other controllers are outside this render.
+After Flux applies the revision, both commands render that exact Git commit in a temporary directory with dummy substitutions. They check the public repository's rendered Services, Deployments and DaemonSets. Each Service port must reach the expected Ready Pods through EndpointSlices. The checks also compare replica counts, rollout generations and placement where the manifest requires hostname spread. A missing TCP port fails even when Helm reports Ready.
+
+Envoy Gateway creates the proxy Services and Deployments after Flux applies the manifests. The verifier checks that each pair belongs to the current Gateway UID, that both listeners are programmed and that the assigned IP, ports and Ready backends match the promoted configuration. The private auxiliary repository and other controller-generated resources remain outside this check.
+
+An **unexpected NodePort** means a Service still has a port on each node even though the render disables automatic allocation and requests no such port. [Kubernetes retains existing allocations](https://kubernetes.io/docs/concepts/services-networking/service/#disabling-load-balancer-nodeport-allocation). Check direct clients and router forwarding rules before removing a port. Verification only reads the cluster.
 
 For structured evidence, run `mise exec -- python3 scripts/verify-deploy-gate.py steady --evidence .private/deploy-gate/steady.json` or replace `steady` with `follow <commit>`. The Python helper exits 0 on success, 3 while the rollout is settling and 1 on failure. Investigate a mismatch at the named resource before considering a reconcile.
 

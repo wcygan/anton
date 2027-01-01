@@ -92,7 +92,7 @@ jobs:
           -p ./kubernetes/apps
           --supply scripts/data/flate-cluster-secrets.yaml
 
-      - name: Verify rendered DNS Service and container ports
+      - name: Verify rendered DNS ports and Envoy Gateway inputs
         run: mise exec -- python3 scripts/verify-deploy-gate.py render
 
   promote:

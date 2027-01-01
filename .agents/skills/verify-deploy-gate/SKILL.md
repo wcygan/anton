@@ -34,7 +34,7 @@ needs the usual authority. Break-glass pushes belong to the operator.
 
 | Journey | Command | Proves |
 |---|---|---|
-| DNS render | `render` | Both DNS Services at HEAD have TCP and UDP port 53 with matching container ports. No cluster access is needed. |
+| Network render | `render` | HEAD has both DNS transports, both Envoy Gateways and their controller inputs. The LAN load balancers disable NodePort allocation. No cluster access is needed. |
 | Settled state | `steady` | The gate, `deploy`, Flux and the live rollout agree on the revision at main. |
 | Commit to cluster | `follow <sha>` | Compare the first observation with Promote, then verify the Kustomizations and live rollout for the observed revision. |
 | Pre-push hook | `hook` | the hook passes a good commit, refuses one that fails `contracts:fast`, refuses `deploy` without break-glass, and accepts break-glass for a main commit |
@@ -47,7 +47,9 @@ Use `mise exec -- task deploy:verify` for a snapshot or append `SHA=<commit>`
 to follow a promotion without writing evidence. Start before promotion to
 observe the transition. Both paths compare the public render at the applied
 SHA with live Service ports, EndpointSlices, workload readiness and replica
-placement. Neither sends synthetic traffic. The separate `task dns:smoke`
+placement. For both Envoy Gateways they also check listener conditions and
+match the generated Service and Deployment to the current Gateway UID.
+Neither sends synthetic traffic. The separate `task dns:smoke`
 requires explicit approval for the two LAN queries described in the deploy guide.
 
 Use the same evidence form for `follow <sha>` and `hook`. `follow` polls the cluster
@@ -71,6 +73,10 @@ line names the failing check:
 | `apply` | A Kustomization is still applying (wait) or failed (fail) | Use `debug-flux-reconciliation` for the named object. For `network/k8s-gateway`, check the live Service for TCP and UDP on 53 and the requested load balancer address. |
 | `live` | A release or workload is settling, the revision changed during reads, or a live object differs from the render | Check the named release generation, Service port, Pod owner, EndpointSlice and node placement before suggesting a change |
 | `follow` bypass | the cluster fetched the commit before Promote finished | Treat as an incident: Flux is not gated |
+
+If `live` reports unexpected NodePorts, check for direct clients or router
+forwarding rules before proposing removal. Disabling allocation leaves old
+ports in place. A live patch requires explicit operator approval.
 
 Never reconcile Flux to "fix" a commit that `deploy` does not hold yet; a
 reconcile cannot fetch it. Read `mise exec -- task deploy:status` first.
