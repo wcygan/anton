@@ -16,12 +16,13 @@ repository root. Evidence records live in the ignored `.private/deploy-gate/`.
 
 ## 1. Settled state
 
-- **Prerequisites:** `gh` read access, the Anton kube context, `yq`.
+- **Prerequisites:** `gh` read access, the Anton kube context, `yq` and `flate`.
 - **Action:** `steady` reads the gate runs, fetches `main` and `deploy`, reads
   main's `flux-instance` HelmRelease, the FluxInstance, the `flux-system`
-  GitRepository, and every Kustomization.
-- **Success:** six checks pass: `intent`, `instance`, `source`, `promotion`,
-  `fetch`, `apply`. A `wait` within a few minutes of a push is normal.
+  GitRepository and every Kustomization. It then renders the applied commit
+  and checks live Services, EndpointSlices and workload placement.
+- **Success:** `intent`, `instance`, `source`, `promotion`, `fetch`, `apply`,
+  `live` and any `artifacts` check pass. A brief `wait` after a push is normal.
 - **Last run:** 2026-10-24, pass at `9b9d6744`: all 46 Kustomizations on
   `flux-system` applied `refs/heads/deploy@sha1:9b9d6744…`.
 
@@ -30,11 +31,11 @@ repository root. Evidence records live in the ignored `.private/deploy-gate/`.
 - **Prerequisites:** authority to push the commit to main; journey 1's tools.
 - **Action:** push to main, then run `follow <sha>`. It polls the cluster every
   5 s, records when Flux fetched the commit (or a later main commit that
-  contains it) and when every Kustomization applied it, then reads that
-  commit's gate run once.
-- **Success:** Contracts, Render, and Promote succeeded; Flux fetched the
-  commit no earlier than Promote's completion (5 s clock allowance); every
-  Kustomization on `flux-system` applied it.
+  contains it) and when every Kustomization applied it. It checks the live
+  rollout and reads that commit's gate run once.
+- **Success:** Contracts, Render and Promote succeeded. The first observation
+  was no earlier than Promote's completion (5 s clock allowance), every
+  Kustomization on `flux-system` applied it and `live` passed for the same SHA.
 - **Last run:** 2026-10-24, pass on `1c8449db`, the commit that added this
   skill. Pushed 16:10:44Z; Render 16:10:49–16:11:23; Contracts
   16:10:49–16:12:02; Promote 16:12:06–16:12:13; Flux fetched it at 16:12:18,

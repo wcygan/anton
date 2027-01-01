@@ -20,7 +20,8 @@ JSON evidence record that shows why. The gate itself is described in
 Run everything from the repository root through `mise exec --`. You need:
 
 - `gh` signed in with read access to `wcygan/anton`;
-- the Anton kube context (see `anton-remote-access`); and
+- the Anton kube context (see `anton-remote-access`) for `steady` and `follow`,
+- the pinned flate binary and access to public chart registries, and
 - the `origin` remote pointing at GitHub.
 
 The helper `scripts/verify-deploy-gate.py` only reads Git, GitHub, and the
@@ -33,15 +34,23 @@ needs the usual authority. Break-glass pushes belong to the operator.
 
 | Journey | Command | Proves |
 |---|---|---|
-| Settled state | `steady` | main's sync ref, the FluxInstance, and the `flux-system` source all name `deploy`; `deploy` is at main; Flux applied it |
-| Commit to cluster | `follow <sha>` after pushing `<sha>` to main | the cluster fetched `<sha>` from `deploy` only after the gate's Promote job finished, and every Kustomization applied it |
+| DNS render | `render` | Both DNS Services at HEAD have TCP and UDP port 53 with matching container ports. No cluster access is needed. |
+| Settled state | `steady` | The gate, `deploy`, Flux and the live rollout agree on the revision at main. |
+| Commit to cluster | `follow <sha>` | Compare the first observation with Promote, then verify the Kustomizations and live rollout for the observed revision. |
 | Pre-push hook | `hook` | the hook passes a good commit, refuses one that fails `contracts:fast`, refuses `deploy` without break-glass, and accepts break-glass for a main commit |
 
 ```sh
 mise exec -- python3 scripts/verify-deploy-gate.py steady --evidence .private/deploy-gate/$(date -u +%Y%m%dT%H%M%SZ)-steady.json
 ```
 
-Use the same form for `follow <sha>` and `hook`. `follow` polls the cluster
+Use `mise exec -- task deploy:verify` for a snapshot or append `SHA=<commit>`
+to follow a promotion without writing evidence. Start before promotion to
+observe the transition. Both paths compare the public render at the applied
+SHA with live Service ports, EndpointSlices, workload readiness and replica
+placement. Neither sends synthetic traffic. The separate `task dns:smoke`
+requires explicit approval for the two LAN queries described in the deploy guide.
+
+Use the same evidence form for `follow <sha>` and `hook`. `follow` polls the cluster
 every 5 s for up to 15 min; expect two to three minutes from push to verdict.
 `hook` runs `contracts:fast` three times in a throwaway clone and takes a few
 minutes. [references/journeys.md](references/journeys.md) lists every journey,
@@ -59,7 +68,8 @@ line names the failing check:
 | `promotion` held | the gate failed for main's head; `deploy` keeps the last passing commit | Fix forward on main; see "When the gate fails" in the deploy guide |
 | `promotion` diverged | `deploy` has commits main lacks | Operator only: "Recover a diverged deploy branch" in the deploy guide |
 | `fetch` wait | Flux has not fetched the newest `deploy` commit yet | Re-run after a minute; it is not a failure |
-| `apply` | a Kustomization is still applying (wait) or failed (fail) | Use `debug-flux-reconciliation` for the named object |
+| `apply` | A Kustomization is still applying (wait) or failed (fail) | Use `debug-flux-reconciliation` for the named object. For `network/k8s-gateway`, check the live Service for TCP and UDP on 53 and the requested load balancer address. |
+| `live` | A release or workload is settling, the revision changed during reads, or a live object differs from the render | Check the named release generation, Service port, Pod owner, EndpointSlice and node placement before suggesting a change |
 | `follow` bypass | the cluster fetched the commit before Promote finished | Treat as an incident: Flux is not gated |
 
 Never reconcile Flux to "fix" a commit that `deploy` does not hold yet; a

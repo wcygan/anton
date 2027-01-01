@@ -180,6 +180,38 @@ def behind_main(run_status="in_progress", conclusion=None):
 
 
 class SteadyTests(unittest.TestCase):
+    def test_checks_the_deployed_sha_only_after_flux_applies_it(self):
+        drift = {"check": "live", "status": "fail", "detail": "missing TCP/53"}
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(gate, "gather_steady", side_effect=[behind_main(), state()]),
+            patch.object(gate, "live_check", return_value=drift) as live,
+        ):
+            self.assertEqual(gate.steady(None)[0], "wait")
+            live.assert_not_called()
+            verdict, record = gate.steady(None)
+            live.assert_called_once_with(MAIN)
+            self.assertEqual(verdict, "fail")
+            self.assertEqual(record["checks"][-1], drift)
+
+    def test_superseded_live_snapshot_cannot_pass_or_report_spurious_drift(self):
+        source = {"spec": {"ref": {"branch": "deploy"}}, "status": {
+            "artifact": {"revision": AT_MAIN}, "conditions": [{"type": "Ready", "status": "True"}],
+        }}
+        with (patch.object(gate, "verify_live", return_value=("fail", "older snapshot")),
+              patch.object(gate, "kube_get", return_value=source)):
+            self.assertEqual(gate.live_check(OLD)["status"], "wait")
+            self.assertEqual(gate.live_check(MAIN)["status"], "fail")
+
+    def test_ci_render_needs_no_cluster_access(self):
+        with (contextlib.redirect_stdout(io.StringIO()), patch.object(gate, "render") as render,
+              patch.object(gate, "ref_sha", return_value=MAIN), patch.object(gate, "kubectl_prefix") as preflight,
+              patch.object(gate, "kube_get") as read):
+            self.assertEqual(gate.main(["render"]), 0)
+            render.assert_called_once_with(MAIN)
+            preflight.assert_not_called()
+            read.assert_not_called()
+
     def test_a_settled_gate_passes_every_check(self):
         result = statuses(state())
         self.assertEqual({name: status for name, (status, _) in result.items()},
@@ -253,6 +285,29 @@ RUN = {"databaseId": 1, "headSha": MAIN, "status": "completed", "conclusion": "s
 
 
 class FollowTests(unittest.TestCase):
+    def test_follow_rechecks_progressing_rollout_and_reports_stable_drift(self):
+        args = type("Args", (), {"sha": OLD, "timeout": 60, "interval": 0})()
+        wait = {"check": "live", "status": "wait", "detail": "rolling"}
+        drift = {"check": "live", "status": "fail", "detail": "missing TCP/53"}
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(gate, "fetch"), patch.object(gate, "ref_sha", return_value=OLD),
+            patch.object(gate, "is_ancestor", return_value=True),
+            patch.object(gate, "contains", return_value=True),
+            patch.object(gate, "read_cluster", side_effect=[behind_main(), state(), state()]),
+            patch.object(gate, "live_check", side_effect=[wait, wait, drift]) as live,
+            patch.object(gate, "gate_runs", return_value=[RUN]),
+            patch.object(gate, "run_jobs", return_value=jobs()),
+            patch.object(gate, "now", return_value=PROMOTED + timedelta(seconds=5)),
+            patch.object(gate.time, "sleep"),
+        ):
+            verdict, record = gate.follow(args)
+        self.assertEqual([c.args[0] for c in live.call_args_list], [OLD, MAIN, MAIN])
+        self.assertEqual(record["observed"]["seen_sha"], MAIN)
+        self.assertEqual(record["live"], drift)
+        self.assertIn("missing TCP/53", record["detail"])
+        self.assertEqual(verdict, "fail")
+
     def test_a_commit_fetched_after_promote_passes(self):
         verdict, detail = gate.evaluate_follow(MAIN, observed(), RUN, jobs())
         self.assertEqual(verdict, "pass")
@@ -457,6 +512,9 @@ class ArtifactGeneratorFollowTests(unittest.TestCase):
             patch.object(gate, "is_ancestor", return_value=True),
             patch.object(gate, "contains", side_effect=lambda newer, older: newer == older),
             patch.object(gate, "read_cluster", side_effect=lambda: next(snapshots)),
+            patch.object(gate, "live_check", return_value={
+                "check": "live", "status": "pass", "detail": "all endpoints ready",
+            }) as live_check,
             patch.object(gate, "now", side_effect=lambda: next(times)),
             patch.object(gate, "gate_runs", return_value=[RUN]),
             patch.object(gate, "run_jobs", return_value=jobs()),
@@ -464,6 +522,7 @@ class ArtifactGeneratorFollowTests(unittest.TestCase):
         ):
             verdict, record = gate.follow(args)
         self.assertEqual(verdict, "pass", record)
+        live_check.assert_called_once_with(MAIN)
         self.assertEqual(record["observed"]["seen_sha"], MAIN)
         self.assertEqual(record["observed"]["seen_at"], gate.stamp(PROMOTED + timedelta(seconds=5)))
         self.assertEqual(record["observed"]["applied_at"], gate.stamp(PROMOTED + timedelta(seconds=18)))

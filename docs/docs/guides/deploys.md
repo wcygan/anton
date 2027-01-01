@@ -19,9 +19,10 @@ flowchart TB
 ## How a commit reaches the cluster
 
 1. A commit lands on `main`: a direct push, a merged pull request, or a Renovate automerge.
-2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases.
+2. The Deploy Gate workflow runs two checks. **Contracts** runs `mise exec -- task contracts:validate`, including both bootstrap Helmfile stages. **Render** uses flate to build the Flux Kustomizations and template the HelmReleases. It checks that both DNS Services expose UDP and TCP on port 53 and that each target exists in the rendered containers.
 3. When both pass, **Promote** fast-forwards `deploy` to that commit. A newer commit that passes first carries older ones with it, and `deploy` never moves backward.
 4. GitHub's push webhook makes Flux fetch `deploy` immediately. Without it, Flux polls every minute.
+5. When Flux reconciles `network/k8s-gateway`, it checks the HelmRelease, Deployment and Service. The Kustomization waits until the Service exposes both DNS transports on port 53 and has its requested load balancer address. If either transport disappears, Flux reports the health check failure after the reconciliation timeout.
 
 Expect two to three minutes from push to Flux applying the commit. Pull requests run Contracts and Render too, but only `main` promotes.
 
@@ -62,13 +63,26 @@ It prints the tips of `main` and `deploy`, how far `deploy` is behind, the lates
 | `DIVERGED` | `deploy` has commits that are not on `main`; see [Recover a diverged deploy branch](#recover-a-diverged-deploy-branch) |
 | Cluster revision at neither tip | Flux has not fetched yet; follow the [Flux guide](flux.md) if it stays that way |
 
-To check the whole path rather than one snapshot, `scripts/verify-deploy-gate.py` runs three journeys. `steady` checks that every layer names `deploy` and agrees. `follow <commit>` proves that a pushed commit reached the cluster only after Promote finished. `hook` exercises the pre-push hook against a throwaway local remote:
+## Verify the live rollout
+
+Run the following checks from an Anton checkout with cluster access and an authenticated GitHub CLI. The hosted runner has no kubeconfig. After promotion, its job summary includes the command for that commit.
 
 ```sh
-mise exec -- python3 scripts/verify-deploy-gate.py follow <commit>
+mise exec -- task deploy:verify
+mise exec -- task deploy:verify SHA=<commit>
 ```
 
-Each journey exits 0 when it passes, 3 while the commit is still on its way, and 1 when it fails.
+The first command checks the current state. The second follows a commit for up to 15 minutes, including a later promoted commit that contains it. Start it before promotion to observe the transition. A later start only establishes when you first saw the revision.
+
+After Flux applies the revision, both commands render that exact Git commit in a temporary directory with dummy substitutions. They check the public repository's rendered Services, Deployments and DaemonSets. Each Service port must reach the expected Ready Pods through EndpointSlices. The checks also compare replica counts, rollout generations and placement where the manifest requires hostname spread. A missing TCP port fails even when Helm reports Ready. The private auxiliary repository and resources generated later by other controllers are outside this render.
+
+For structured evidence, run `mise exec -- python3 scripts/verify-deploy-gate.py steady --evidence .private/deploy-gate/steady.json` or replace `steady` with `follow <commit>`. The Python helper exits 0 on success, 3 while the rollout is settling and 1 on failure. Investigate a mismatch at the named resource before considering a reconcile.
+
+## Test LAN DNS
+
+With operator approval, run `mise exec -- task dns:smoke` from a machine with `dig` and LAN access. It sends one A query over UDP and one over TCP directly to the k8s-gateway load balancer. UDP fallback to TCP is disabled. Each query has a two-second timeout.
+
+The test uses the existing `envoy-internal` Service in `network` and the zone from the k8s-gateway ConfigMap. It checks the live load balancer addresses against the checkout's manifests and requires each answer to contain only the intended internal gateway IP. The hostname stays out of command arguments and output. The Deploy Gate verifier never sends these queries.
 
 ## When the gate fails
 

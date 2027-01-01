@@ -4,6 +4,31 @@ kind: Kustomization
 metadata:
   name: k8s-gateway
 spec:
+  # Helm can report Ready after dropping one of the two port 53 entries.
+  # Wait for the actual Service as well as the release and its rollout.
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: k8s-gateway
+      namespace: network
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: k8s-gateway
+      namespace: network
+    - apiVersion: v1
+      kind: Service
+      name: k8s-gateway
+      namespace: network
+  healthCheckExprs:
+    - apiVersion: v1
+      kind: Service
+      current: >-
+        spec.type == 'LoadBalancer' &&
+        spec.ports.exists(p, p.port == 53 && p.protocol == 'UDP') &&
+        spec.ports.exists(p, p.port == 53 && p.protocol == 'TCP') &&
+        has(metadata.annotations) && 'lbipam.cilium.io/ips' in metadata.annotations &&
+        has(status.loadBalancer) && has(status.loadBalancer.ingress) &&
+        status.loadBalancer.ingress.exists(a, has(a.ip) && a.ip == metadata.annotations['lbipam.cilium.io/ips'])
   interval: 1h
   path: ./kubernetes/apps/network/k8s-gateway/app
   postBuild:
