@@ -162,7 +162,7 @@
       matchPackageNames: [
         "ghcr.io/stakater/charts/reloader",
         "ghcr.io/home-operations/charts-mirror/metrics-server",
-        "codeberg.org/k8s-gateway/charts/k8s-gateway",
+        "codefloe.com/k8s-gateway/charts/k8s-gateway",
       ],
       matchUpdateTypes: ["patch"],
       automerge: true,
